@@ -89,6 +89,10 @@ async function readPage(url) {
     throw new Error('페이지를 읽을 수 없어요.');
 }
 
+function stripGallerySuffix(title) {
+    return title.replace(/\s+[-–—]\s+몬스터헌터 시리즈 마이너 갤러리$/, '');
+}
+
 function pageMetadata(html, url) {
     const meta = new Map();
     for (const [tag] of html.matchAll(/<meta\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi)) {
@@ -101,7 +105,7 @@ function pageMetadata(html, url) {
     const image = meta.get('og:image:secure_url') ?? meta.get('og:image') ?? meta.get('twitter:image');
     let cleanTitle = title.replace(/\s+/g, ' ').trim();
     if (/(^|\.)dcinside\.com$/i.test(new URL(url).hostname)) {
-        cleanTitle = cleanTitle.replace(/\s+[-–—]\s+몬스터헌터 시리즈 마이너 갤러리$/, '');
+        cleanTitle = stripGallerySuffix(cleanTitle);
     }
     return { title: cleanTitle, imageUrl: image ? webUrl(image, url)?.href : undefined };
 }
@@ -129,4 +133,4 @@ async function resolveNewsLink(value) {
     return { ...metadata, url: link, label };
 }
 
-module.exports = { newsLinkKey, pageMetadata, resolveNewsLink };
+module.exports = { newsLinkKey, pageMetadata, resolveNewsLink, stripGallerySuffix };

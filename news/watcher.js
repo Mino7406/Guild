@@ -22,7 +22,7 @@ const {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags,
 } = require('discord.js');
 const parse = require('./parse');
-const { newsLinkKey, resolveNewsLink } = require('./link');
+const { newsLinkKey, resolveNewsLink, stripGallerySuffix } = require('./link');
 
 const NEWS_CHANNEL_ID = '1241760636573323295'; // 몬스터헌터 와일즈 서버 #와일즈_소식
 
@@ -345,10 +345,15 @@ function getCardFields(json) {
 // 카드의 제목·내용·링크를 바꾼 새 JSON. 값이 undefined 면 그대로 두고, 내용이 빈 문자열이면 내용 칸을 뺀다. 링크는 비우면 그대로(버튼 유지).
 function setCardText(json, { title, body, url } = {}) {
     const c = json[0];
-    let comps = c.components.map(x => ({ ...x }));
-    if (typeof title === 'string' && title.trim()) {
-        const i = comps.findIndex(x => x.type === 10 && x.content?.startsWith('### '));
-        if (i >= 0) comps[i].content = `### ${title.trim().slice(0, 200)}`;
+    const comps = c.components.map(x => ({ ...x }));
+    const header = comps[0];
+    const legacyManual = header?.type === 10 && /^-# .+ · 길드봇$/.test(header.content);
+    if (legacyManual) comps.shift();
+    const titleRow = comps.find(x => x.type === 10 && x.content?.startsWith('### '));
+    const editedTitle = typeof title === 'string' ? title.trim() : '';
+    if (titleRow && (editedTitle || legacyManual)) {
+        const nextTitle = editedTitle || titleRow.content.slice(4);
+        titleRow.content = `### ${(legacyManual ? stripGallerySuffix(nextTitle) : nextTitle).slice(0, 200)}`;
     }
     if (typeof body === 'string') {
         const i = comps.findIndex(x => x.type === 10 && !x.content?.startsWith('-# ') && !x.content?.startsWith('### '));

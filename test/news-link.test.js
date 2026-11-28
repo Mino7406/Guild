@@ -2,7 +2,17 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { Collection } = require('discord.js');
 const { newsLinkKey, pageMetadata } = require('../news/link');
-const { buildPayload, sendCustomNews } = require('../news/watcher');
+const { buildPayload, sendCustomNews, setCardText } = require('../news/watcher');
+
+test('기존 수동 소식을 편집하면 출처 줄과 갤러리명만 제거한다', () => {
+    const payload = buildPayload({ id: 'dc', label: '길드봇' }, {
+        title: '겨울축제 시작 - 몬스터헌터 시리즈 마이너 갤러리', url: 'https://example.com/news', at: Date.now(),
+    }, { kind: { label: '커뮤니티' }, imageUrl: 'https://example.com/image.png' });
+    const before = payload.components[0].toJSON();
+    const [after] = setCardText([before], { title: before.components[1].content.slice(4), body: '' });
+    assert.deepEqual(after.components, [{ ...before.components[1], content: '### 겨울축제 시작' }, ...before.components.slice(2)]);
+    assert.equal(before.components[0].content, '-# 커뮤니티 · 길드봇');
+});
 
 test('페이지 메타데이터에서 제목과 상대 경로 이미지를 읽는다', () => {
     const html = `<title>대체 제목</title>
