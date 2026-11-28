@@ -12,6 +12,7 @@ test('페이지 메타데이터에서 제목과 상대 경로 이미지를 읽�
         title: '업데이트 & 이벤트', imageUrl: 'https://example.com/news/image.png',
     });
     assert.equal(pageMetadata('<title> 공지 사항 </title>', 'https://example.com').title, '공지 사항');
+    assert.equal(pageMetadata('<title>새 소식 - 몬스터헌터 시리즈 마이너 갤러리</title>', 'https://gall.dcinside.com').title, '새 소식');
 });
 
 test('추적 파라미터와 페이지 앵커가 달라도 같은 소식 링크로 비교한다', () => {

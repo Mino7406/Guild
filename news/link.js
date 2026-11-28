@@ -99,7 +99,11 @@ function pageMetadata(html, url) {
     }
     const title = meta.get('og:title') ?? meta.get('twitter:title') ?? decodeEntities(/<title\b[^>]*>([^<]*)<\/title\s*>/i.exec(html)?.[1] ?? '');
     const image = meta.get('og:image:secure_url') ?? meta.get('og:image') ?? meta.get('twitter:image');
-    return { title: title.replace(/\s+/g, ' ').trim(), imageUrl: image ? webUrl(image, url)?.href : undefined };
+    let cleanTitle = title.replace(/\s+/g, ' ').trim();
+    if (/(^|\.)dcinside\.com$/i.test(new URL(url).hostname)) {
+        cleanTitle = cleanTitle.replace(/\s+[-–—]\s+몬스터헌터 시리즈 마이너 갤러리$/, '');
+    }
+    return { title: cleanTitle, imageUrl: image ? webUrl(image, url)?.href : undefined };
 }
 
 async function resolveNewsLink(value) {

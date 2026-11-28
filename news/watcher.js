@@ -221,7 +221,9 @@ function buildPayload(source, entry, verdict, emojiIds = {}) {
     const url = verdict.url ?? entry.url;
     const rawTitle = verdict.title ?? entry.title;
     const title = rawTitle.length > 200 ? `${rawTitle.slice(0, 199)}…` : rawTitle;
-    const texts = [`-# ${kind.label} · ${sourceLabel}`, `### ${title}`];
+    const texts = [];
+    if (source.id !== 'custom') texts.push(`-# ${kind.label} · ${sourceLabel}`);
+    texts.push(`### ${title}`);
     const sub = [source.id === 'official' || verdict.sourceLabel ? null : dayText(entry.at), verdict.note].filter(Boolean).join(' · ');
     if (verdict.detail) texts.push(verdict.detail.slice(0, verdict.detailMax ?? 300));
     if (sub) texts.push(`-# ${sub}`);
