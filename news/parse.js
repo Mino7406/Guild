@@ -359,6 +359,7 @@ function confirmBody(body) {
 }
 
 module.exports = {
+    decodeEntities,
     cleanDcTitle, parseOfficialList, parseDcList, parseDcBody, dcPostInfo, dcEvidence, dcNewsScore, NOISE_TITLE_RE, PASS_SCORE, parseYoutubePlaylist, parseGithubReleases, REFRAMEWORK_API,
     parseSteamEvents, classifySteam, STEAM_EVENTS_API, findOfficialUpdateLink, versionsOf,
     classifyTitle, confirmBody, classifyYoutube, kindOf, tokenize, similarTitles,

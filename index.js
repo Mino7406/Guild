@@ -726,19 +726,20 @@ async function handleAdminInteraction(interaction) {
         const field = (id, label, style, required, max, placeholder) => new ActionRowBuilder().addComponents(
             new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(style).setRequired(required).setMaxLength(max).setPlaceholder(placeholder));
         return interaction.showModal(new ModalBuilder().setCustomId('admin_customsubmit').setTitle('소식 추가 — 제출하면 바로 올라가요').addComponents(
-            field('title', '제목', TextInputStyle.Short, true, 100, '예: 어센던스 메인테마곡 풀버전 공개'),
+            field('url', '소식 링크', TextInputStyle.Short, false, 500, '링크만 붙여넣으면 제목과 썸네일을 가져와요'),
+            field('title', '제목 (선택)', TextInputStyle.Short, false, 100, '링크에서 제목을 가져오지 못할 때 직접 입력해 주세요'),
             field('body', '내용 (선택)', TextInputStyle.Paragraph, false, 1000, '카드에 보여 줄 짧은 설명'),
-            field('url', '링크 (선택, 버튼 주소)', TextInputStyle.Short, false, 500, 'https://… — 없으면 버튼 없이 올라가요'),
             field('image', '이미지 주소 (선택)', TextInputStyle.Short, false, 500, 'https://… 사진 주소(디시 사진도 가능)'),
-            field('label', '소식 종류 (선택)', TextInputStyle.Short, false, 20, '비우면 "관리자 소식"'),
+            field('label', '소식 종류 (선택)', TextInputStyle.Short, false, 20, '비우면 링크에 따라 자동으로 분류해요'),
         ));
     }
     if (interaction.isModalSubmit() && interaction.customId === 'admin_customsubmit') {
         await interaction.deferReply({ flags: V2_EPHEMERAL });
         try {
             const get = id => interaction.fields.getTextInputValue(id);
-            const message = await sendCustomNews(client, { title: get('title'), body: get('body'), url: get('url'), imageUrl: get('image'), label: get('label') });
-            return interaction.editReply({ flags: MessageFlags.IsComponentsV2, components: adminNotice(`📝 소식을 올렸습니다. https://discord.com/channels/${message.guildId}/${message.channelId}/${message.id}`).components });
+            const { message, duplicate } = await sendCustomNews(client, { title: get('title'), body: get('body'), url: get('url'), imageUrl: get('image'), label: get('label') });
+            const status = duplicate ? '이미 등록된 소식이에요.' : '📝 소식을 올렸습니다.';
+            return interaction.editReply({ flags: MessageFlags.IsComponentsV2, components: adminNotice(`${status} https://discord.com/channels/${message.guildId}/${message.channelId}/${message.id}`).components });
         } catch (e) {
             return interaction.editReply({ flags: MessageFlags.IsComponentsV2, components: adminNotice(`올리지 못했습니다: ${e.message}`).components });
         }

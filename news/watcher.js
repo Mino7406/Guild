@@ -22,6 +22,7 @@ const {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags,
 } = require('discord.js');
 const parse = require('./parse');
+const { newsLinkKey, resolveNewsLink } = require('./link');
 
 const NEWS_CHANNEL_ID = '1241760636573323295'; // 몬스터헌터 와일즈 서버 #와일즈_소식
 
@@ -501,7 +502,10 @@ function createWatcher({ sources, store, send, update, now = Date.now, logFail =
             }
             // 같은 버전은 한 번만 알린다. 단, 사진뿐인 제보(fan)가 먼저 나갔어도 뒤에 공식 링크(official)가 확인되면 그건 다시 알린다.
             const official = verdict.versionTier === 'official';
-            if (!forceSend && verdict.include && verdict.versions?.length && verdict.versions.every(v => knownVersion(v, official))) {
+            const linkKey = verdict.include ? newsLinkKey(verdict.url ?? e.url) : null;
+            if (linkKey && state.posted.some(post => post.manual && newsLinkKey(post.url) === linkKey)) {
+                logInfo(`${source.label}: 관리자가 이미 올린 링크라 건너뜀 — ${e.title}`);
+            } else if (!forceSend && verdict.include && verdict.versions?.length && verdict.versions.every(v => knownVersion(v, official))) {
                 logInfo(`${source.label}: 이미 알린 버전이라 건너뜀 — ${e.title}`);
             } else if (verdict.include && !source.noDedup && isDuplicate(source, e, (source.id === 'dc' || source.id === 'dcbest') && !verdict.versions?.length)) {
                 logInfo(`${source.label}: 다른 출처가 이미 올린 소식과 겹쳐 건너뜀 — ${e.title}`);
@@ -514,7 +518,7 @@ function createWatcher({ sources, store, send, update, now = Date.now, logFail =
                     delete verdict.image;
                 }
                 const messageId = await send(source, e, verdict);
-                if (messageId) state.posted = [...state.posted, { id: messageId, title: String(verdict.title ?? e.title).slice(0, 80), label: source.label, at: now() }].slice(-25);
+                if (messageId) state.posted = [...state.posted, { id: messageId, title: String(verdict.title ?? e.title).slice(0, 80), label: source.label, url: verdict.url ?? e.url, at: now() }].slice(-25);
                 if (imgId) {
                     state.dcImages[imgId] = now();
                     for (const k of Object.keys(state.dcImages).slice(0, Math.max(0, Object.keys(state.dcImages).length - 300))) delete state.dcImages[k];
@@ -576,8 +580,8 @@ function createWatcher({ sources, store, send, update, now = Date.now, logFail =
         store.save();
     }
     // 관리자가 /관리에서 직접 올린 소식도 같은 기록(삭제 목록·오늘 올린 수)에 남긴다
-    function recordPost(id, title, label) {
-        state.posted = [...state.posted, { id, title: String(title).slice(0, 80), label, at: now() }].slice(-25);
+    function recordPost(id, title, label, url) {
+        state.posted = [...state.posted, { id, title: String(title).slice(0, 80), label, url, manual: true, at: now() }].slice(-25);
         const d = dayKey();
         state.stats.days[d] = (state.stats.days[d] ?? 0) + 1;
         store.save();
@@ -593,22 +597,50 @@ const getNewsPosts = () => currentWatcher?.posts() ?? [];
 const forgetNewsPost = id => currentWatcher?.forget(id);
 
 // 관리자가 직접 쓴 소식을 소식 채널에 올린다. fields: { title, body?, url?, imageUrl?, label? } — 잘못된 입력은 Error 로 알려 준다.
-async function sendCustomNews(client, fields) {
+let customNewsQueue = Promise.resolve();
+function sendCustomNews(client, fields) {
+    const pending = customNewsQueue.then(() => postCustomNews(client, fields));
+    customNewsQueue = pending.catch(() => {});
+    return pending;
+}
+
+async function postCustomNews(client, fields) {
     const httpUrl = v => { try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u.href : null; } catch { return null; } };
-    const title = String(fields.title ?? '').trim();
-    if (!title) throw new Error('제목을 입력해 주세요.');
-    const url = fields.url ? httpUrl(fields.url.trim()) : null;
-    if (fields.url && !url) throw new Error('링크는 http:// 또는 https:// 로 시작하는 주소여야 해요.');
-    const imageUrl = fields.imageUrl ? httpUrl(fields.imageUrl.trim()) : null;
-    if (fields.imageUrl && !imageUrl) throw new Error('이미지 주소는 http:// 또는 https:// 로 시작하는 주소여야 해요.');
+    const inputUrl = fields.url?.trim();
+    const key = inputUrl && newsLinkKey(inputUrl);
+    if (inputUrl && !key) throw new Error('http:// 또는 https://로 시작하는 올바른 링크를 입력해 주세요.');
     const channel = await client.channels.fetch(NEWS_CHANNEL_ID);
     if (!channel?.isTextBased()) throw new Error(`소식 채널을 찾을 수 없음(${NEWS_CHANNEL_ID})`);
-    const label = String(fields.label ?? '').trim().slice(0, 20) || '관리자 소식';
+    if (key) {
+        const matchesLink = message => message.author.id === client.user.id
+            && newsLinkKey(getCardFields(message.components.map(component => component.toJSON()))?.url) === key;
+        const stored = getNewsPosts().find(post => newsLinkKey(post.url) === key);
+        const recent = await channel.messages.fetch({ limit: 100 });
+        const existing = recent.find(matchesLink);
+        if (existing) return { message: existing, duplicate: true };
+        if (stored && !recent.has(stored.id)) {
+            const message = await channel.messages.fetch(stored.id).catch(error => {
+                if (error.code !== 10008) throw error;
+                return null;
+            });
+            if (message && matchesLink(message)) {
+                return { message, duplicate: true };
+            }
+        }
+    }
+    const metadata = key ? await resolveNewsLink(inputUrl) : {};
+    const url = metadata.url;
+    const title = String(fields.title ?? '').trim() || metadata.title;
+    if (!title) throw new Error(key ? '링크에서 제목을 가져오지 못했어요. 같은 링크와 제목을 입력해서 다시 제출해 주세요.' : '링크나 제목을 입력해 주세요.');
+    const manualImage = fields.imageUrl?.trim();
+    const imageUrl = manualImage ? httpUrl(manualImage) : metadata.imageUrl;
+    if (manualImage && !imageUrl) throw new Error('이미지 주소는 http:// 또는 https:// 로 시작하는 주소여야 해요.');
+    const label = String(fields.label ?? '').trim().slice(0, 20) || metadata.label || '관리자 소식';
     const verdict = { kind: { id: 'custom', label }, detail: String(fields.body ?? '').trim() || undefined, detailMax: 1500, url: url ?? undefined };
     let files;
     if (imageUrl) {
         // 디시 사진은 직접 불러오기가 막혀 있어 봇이 내려받아 첨부하고, 그 밖의 주소는 그대로 쓴다
-        if (/(^|\.)dcinside\.(co\.kr|com)$/i.test(new URL(imageUrl).hostname)) {
+        if (manualImage && /(^|\.)dcinside\.(co\.kr|com)$/i.test(new URL(imageUrl).hostname)) {
             const img = await downloadImage(imageUrl);
             files = [new AttachmentBuilder(img.buf, { name: img.name })];
             verdict.imageName = img.name;
@@ -617,9 +649,9 @@ async function sendCustomNews(client, fields) {
     const payload = buildPayload({ id: 'custom', label: '길드봇' }, { url: url ?? '', title, at: Date.now() }, verdict, {});
     if (files) payload.files = files;
     const message = await channel.send(payload);
-    currentWatcher?.recordPost(message.id, title, label);
+    currentWatcher?.recordPost(message.id, title, label, url);
     console.log(`[소식] 관리자 소식 — ${title}`);
-    return message;
+    return { message, duplicate: false };
 }
 function blockImageAuthor(author) { currentWatcher?.blockImageAuthor(author); }
 function startNewsWatcher(client, store, isPaused = () => false) {
