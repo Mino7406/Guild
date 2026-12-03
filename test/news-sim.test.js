@@ -566,6 +566,42 @@ test('23 같은 업데이트가 디시(제보·중복·공식 링크)·스팀(�
     record('같은 업데이트가 줄줄이', '디시 제보·중복·공식 링크, 스팀 영문·한글이 차례로 와도 새 메시지는 1개, 나머지는 그 카드 수정', true);
 });
 
+// 스팀 공지 한 건(점검 안내처럼 officialHtml 의 '업데이트 개요' 꼴이 아닌 제목용)
+const steamEvent = (gid, name, at) => ({ gid, event_name: name, rtime32_start_time: Math.floor(at / 1000), announcement_body: { body: '[list][*] 내용[/list]' } });
+const withSteam = (events, baseJson) => JSON.stringify({ events: [...events, ...JSON.parse(baseJson).events] });
+
+test('24 같은 버전의 스팀 점검 안내가 먼저 나가도, 뒤에 올라오는 패치노트(업데이트 개요)는 따로 알린다', async () => {
+    const { w } = setup({ init: baseInit() });
+    await run(w, 12);
+    const base = routes.official;
+    const maint = steamEvent('9001', '업데이트 Ver1.043 점검 안내', clock.t - MIN);
+    routes.official = withSteam([maint], base);
+    await run(w, 6);
+    assert.deepEqual(sent.filter(s => s.src === 'official').map(s => s.title), ['업데이트 Ver1.043 점검 안내']);
+    clock.t += 4 * 60 * MIN;   // 점검이 끝나고 몇 시간 뒤 패치노트
+    routes.official = withSteam([steamEvent('9002', '업데이트 개요 (Ver.1.043.00.00)', clock.t - MIN), maint], base);
+    await run(w, 6);
+    assert.deepEqual(sent.filter(s => s.src === 'official').map(s => s.title), ['업데이트 Ver1.043 점검 안내', '업데이트 개요 (Ver.1.043.00.00)'], setup.logs.join('\n'));
+    assert.equal(edits.length, 0, '패치노트가 점검 안내 카드를 덮어쓰면 안 됨');
+    record('점검 안내 뒤 패치노트', '같은 버전의 점검 안내와 패치노트는 서로 다른 소식이라 각각 알림', true);
+});
+
+test('24b 예전 코드가 점검 안내를 패치 버전으로 기록해 둔 상태(운영 기록)에서도 패치노트를 알린다', async () => {
+    const maintAt = T0 - 4 * 60 * MIN;
+    const base = officialHtml([['Ver.1.042.00.03', '2026년 10월 27일(화)', ['오류 수정'], ['PS5', 'Steam']]]);
+    const seen = JSON.parse(base).events.map(e => `steam-${e.gid}`).concat('steam-9001');
+    const __store = {
+        official: { seeded: true, seen },
+        cards: { '1.043': { at: maintAt, id: 'old-maint', url: null, tier: 'official', merged: true, img: null } },
+        versions: ['o:1.042.00.03', 'o:1.043'],
+        posted: [{ id: 'old-maint', title: '업데이트 Ver1.043 점검 안내', label: 'Update Information', url: 'https://store.steampowered.com/news/app/2246340/view/9001?l=koreana', at: maintAt }],
+    };
+    const { w } = setup({ init: { ...baseInit(), __store, official: withSteam([steamEvent('9002', '업데이트 개요 (Ver.1.043.00.00)', T0 + MIN), steamEvent('9001', '업데이트 Ver1.043 점검 안내', maintAt)], base) } });
+    await run(w, 12);
+    assert.deepEqual(sent.filter(s => s.src === 'official').map(s => s.title), ['업데이트 개요 (Ver.1.043.00.00)'], setup.logs.join('\n'));
+    record('운영 기록 옮기기', '예전 코드가 남긴 점검 안내 기록 때문에 패치노트가 빠지지 않음', true);
+});
+
 test('17 디시 패치노트 글에 링크 없이 사진뿐이면 디시 제보로 표기하고 버튼(내용 보기)이 디시 원글로 간다', async () => {
     const { w } = setup({ init: baseInit() });
     await run(w, 12);

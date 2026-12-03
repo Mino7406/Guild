@@ -18,7 +18,7 @@
 //  - 다른 출처가 같은 소식을 이미 올렸으면(제목이 많이 겹침, 24시간 안) 올리지 않는다.
 
 const {
-    AttachmentBuilder, ContainerBuilder, TextDisplayBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder,
+    AttachmentBuilder, ContainerBuilder, SectionBuilder, TextDisplayBuilder, ThumbnailBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder,
     ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags,
 } = require('discord.js');
 const parse = require('./parse');
@@ -37,6 +37,8 @@ const RECENT_WINDOW_MS = 14 * 24 * 60 * 60_000;  // 출처가 달라도 2주 안
 const ACCENT = 0xd9822b;   // 공식(스팀 공지)
 // 출처별 띠 색: 디시(디시인사이드 파랑)·유튜브(빨강)·깃허브(짙은 회색)
 const ACCENTS = { official: ACCENT, dc: 0x3b4890, youtube: 0xff0000, reframework: 0x24292f };
+
+const MAINT_VERSION_PREFIX = 'maint:';   // 공식 점검 안내의 버전 기록 이름(패치노트 버전과 섞이지 않게)
 
 class EmptyListError extends Error {}
 
@@ -103,10 +105,12 @@ function buildSources(env = process.env) {
                 if (!c.include) return { include: false, defer: c.defer, reason: c.reason };
                 // 영문뿐인 공지는 한글 제목으로 바꿔 올리고 본문 요약은 싣지 않는다. 그 외에는 공식 사이트 목록과 같은 종류 표시(주요 추가 요소·오류 수정·밸런스 조정)를 붙인다
                 const note = [e.dateText && `배포일 ${e.dateText}`, ...(c.englishOnly ? ['한글 본문 미제공(영문 공지)'] : e.tags)].filter(Boolean).join(' · ');
+                // 점검 안내는 패치노트와 다른 소식이라 점검 전용 이름(maint:1.043)으로 기록한다. 같은 버전 번호로 기록하면 뒤에 올라오는 패치노트가 '이미 알린 버전'으로 빠진다.
+                const versions = parse.versionsOf(c.titleKo ?? e.title).map(v => (c.kind.id === 'maintenance' ? MAINT_VERSION_PREFIX + v : v));
                 return {
                     include: true, kind: c.kind, title: c.titleKo, detail: c.englishOnly ? null : e.summary, note,
                     // 이미 디시 기반으로 알린 버전이면 새 메시지 대신 그 카드를 상세 내용으로 고친다
-                    versions: parse.versionsOf(c.titleKo ?? e.title), versionTier: 'official', merge: true, englishOnly: !!c.englishOnly,
+                    versions, versionTier: 'official', merge: true, englishOnly: !!c.englishOnly,
                 };
             },
         },
@@ -210,11 +214,33 @@ function dayText(at) {
     return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`;
 }
 
-// 출처별 봇 전용(애플리케이션) 이모지 — deploy/register-emojis.js 가 등록한 이름. 지금은 카드에 붙이지 않는다(오른쪽 아이콘 제거, 출처는 맨 윗줄 글자와 색 띠로 구분). 다시 쓸 수 있게 이름과 조회는 남겨 둔다.
+// 출처별 봇 전용(애플리케이션) 이모지 — deploy/register-emojis.js 가 등록한 이름. 카드 오른쪽 아이콘(썸네일)에 쓴다.
 const EMOJI_NAMES = { official: 'news_wilds', dc: 'news_dcinside', youtube: 'news_youtube', reframework: 'news_github' };
+// 오른쪽 아이콘을 붙이는 출처: 와일즈 공식·깃허브만. 디시는 원글 사진, 유튜브는 영상 썸네일이 카드 안에 크게 들어가서 붙이지 않는다.
+const THUMB_SOURCES = new Set(['official', 'reframework']);
+const emojiThumb = id => `https://cdn.discordapp.com/emojis/${id}.png?size=128`;
 const BUTTON_LABEL = '🔗 내용 보기';
+// 아이콘이 붙는 섹션에는 글 칸을 3개까지만 넣을 수 있다(디스코드 규칙). 넘치는 칸(소식 날짜·메모 줄)은 섹션 아래에 따로 둔다.
+const SECTION_MAX_TEXTS = 3;
 
-// emojiIds: { 출처id: 이모지ID } — 카드 아이콘을 다시 붙일 때를 위해 받기만 하고 지금은 쓰지 않는다.
+// 카드 맨 위 글 칸들은 아이콘이 붙은 카드에서 섹션(type 9) 안에 들어 있다. 이미 올라간 카드 JSON 을 고칠 때는 펼쳐서(unwrap) 고친 뒤 다시 감싼다(wrap).
+function unwrapSection(components) {
+    let accessory = null;
+    const flat = [];
+    for (const x of components ?? []) {
+        if (x?.type === 9) { accessory ??= x.accessory ?? null; flat.push(...(x.components ?? [])); }
+        else flat.push(x);
+    }
+    return { flat, accessory };
+}
+function wrapSection(flat, accessory) {
+    if (!accessory || flat[0]?.type !== 10) return flat;
+    let n = 0;
+    while (n < SECTION_MAX_TEXTS && flat[n]?.type === 10) n++;
+    return [{ type: 9, components: flat.slice(0, n), accessory }, ...flat.slice(n)];
+}
+
+// emojiIds: { 출처id: 이모지ID } — 아직 등록 전이면 비어 있고, 그러면 아이콘 없이 보낸다.
 function buildPayload(source, entry, verdict, emojiIds = {}) {
     const kind = verdict.kind;
     const sourceLabel = verdict.sourceLabel ?? source.label;   // 디시 글이라도 공식 링크가 확인되면 공식으로 표기
@@ -230,8 +256,16 @@ function buildPayload(source, entry, verdict, emojiIds = {}) {
 
     const lines = texts.map(t => new TextDisplayBuilder().setContent(t));
 
-    const container = new ContainerBuilder().setAccentColor(ACCENTS[verdict.emojiSource ?? source.id] ?? ACCENT);
-    container.addTextDisplayComponents(...lines);   // 오른쪽 아이콘(썸네일) 없이 글만 넣는다. 출처는 맨 윗줄 '종류 · 출처'로 보인다
+    const iconSource = verdict.emojiSource ?? source.id;   // 디시 글이라도 공식 링크가 확인되면 공식 아이콘
+    const emojiId = THUMB_SOURCES.has(iconSource) ? emojiIds[iconSource] : null;
+    const container = new ContainerBuilder().setAccentColor(ACCENTS[iconSource] ?? ACCENT);
+    if (emojiId) {
+        const thumb = new ThumbnailBuilder().setURL(emojiThumb(emojiId)).setDescription(sourceLabel.slice(0, 100));
+        container.addSectionComponents(new SectionBuilder().addTextDisplayComponents(...lines.slice(0, SECTION_MAX_TEXTS)).setThumbnailAccessory(thumb));
+        if (lines.length > SECTION_MAX_TEXTS) container.addTextDisplayComponents(...lines.slice(SECTION_MAX_TEXTS));
+    } else {
+        container.addTextDisplayComponents(...lines);   // 디시·유튜브·관리자 소식은 오른쪽 아이콘 없이 글만. 출처는 맨 윗줄 '종류 · 출처'로 보인다
+    }
     // 유튜브 영상: 영상 썸네일을 카드 안에 크게 보여 준다(디스코드 영상 임베드는 카드에서 쓸 수 없다)
     const videoId = verdict.videoCard ? /[?&]v=([\w-]{11})/.exec(entry.url)?.[1] : null;
     if (videoId) {
@@ -254,24 +288,26 @@ function buildPayload(source, entry, verdict, emojiIds = {}) {
     return { components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 
-// 예전 카드(오른쪽 썸네일 섹션이 있는 것)를 지금 모양(글만)으로 바꾼다. 이미 올라간 메시지의 components JSON 을 받아
-// 새 JSON 을 돌려주고, 바꿀 게 없으면 null. 사진은 첨부파일이 그대로 남으므로 attachment:// 로 다시 가리킨다.
-function stripThumbnailSections(json) {
+// 이미 올라간 카드를 지금 모양으로 바꾼다: 와일즈 공식·깃허브 카드는 오른쪽 아이콘을 붙이고(emojiIds 가 있을 때), 그 밖의 카드는 아이콘 섹션을 글만으로 푼다.
+// 띠 색도 출처별 색으로 맞춘다. components JSON 을 받아 새 JSON 을 돌려주고, 바꿀 게 없으면 null. 사진은 첨부파일이 그대로 남으므로 attachment:// 로 다시 가리킨다.
+function modernizeCardJson(json, emojiIds = {}) {
     const top = Array.isArray(json) ? json : [];
     let changed = false;
-    // 맨 윗줄 '-# 종류 · 출처' 의 출처 이름으로 지금의 출처별 띠 색을 찾는다(예전 카드는 전부 공식 주황색이었다)
-    const accentOf = label => /Update Information/.test(label) ? ACCENTS.official : /시리즈 갤러리/.test(label) ? ACCENTS.dc : /REFramework/.test(label) ? ACCENTS.reframework : /유튜브/.test(label) ? ACCENTS.youtube : null;
+    // 맨 윗줄 '-# 종류 · 출처' 의 출처 이름으로 출처를 알아본다(예전 카드는 전부 공식 주황색이었다)
+    const sourceOf = label => /Update Information/.test(label) ? 'official' : /시리즈 갤러리/.test(label) ? 'dc' : /REFramework/.test(label) ? 'reframework' : /유튜브/.test(label) ? 'youtube' : null;
     const fixContainer = c => {
         if (c?.type !== 17) return c;
-        const comps = [];
-        for (const x of c.components ?? []) {
-            if (x?.type === 9 && x.accessory?.type === 11) {   // 섹션 + 썸네일 → 글 칸만
-                changed = true;
-                comps.push(...(x.components ?? []));
-            } else comps.push(x);
-        }
-        const head = comps.find(x => x?.type === 10 && x.content?.startsWith('-# '))?.content ?? '';
-        const color = accentOf(head.split(' · ').slice(1).join(' · '));
+        const { flat, accessory } = unwrapSection(c.components);
+        const head = flat.find(x => x?.type === 10 && x.content?.startsWith('-# '))?.content ?? '';
+        const label = head.split(' · ').slice(1).join(' · ');
+        const src = sourceOf(label);
+        // 아이콘 출처: 이미 붙은 아이콘은 그대로 두고, 없으면 등록된 이모지로 붙인다. 그 밖의 출처는 아이콘을 뺀다.
+        const icon = THUMB_SOURCES.has(src)
+            ? (accessory?.type === 11 ? accessory : emojiIds[src] ? { type: 11, media: { url: emojiThumb(emojiIds[src]) }, description: label.slice(0, 100) } : null)
+            : null;
+        const comps = wrapSection(flat, icon);
+        if (JSON.stringify(comps) !== JSON.stringify(c.components)) changed = true;
+        const color = src ? ACCENTS[src] : null;
         if (color != null && c.accent_color !== color) changed = true;
         return { ...c, components: comps, ...(color != null ? { accent_color: color } : {}) };
     };
@@ -322,20 +358,22 @@ function cardPostUrl(json) {
 // 카드의 큰 사진 칸을 바꾼다. name 이 있으면 attachment://name 사진으로 교체, null 이면 사진을 뺀다. 원본은 건드리지 않고 새 JSON 을 돌려준다.
 function setCardImage(json, name) {
     const c = json[0];
-    const rest = c.components.filter(x => x?.type !== 12);
-    if (!name) return [{ ...c, components: rest }];
+    const { flat, accessory } = unwrapSection(c.components);
+    const rest = flat.filter(x => x?.type !== 12);
+    if (!name) return [{ ...c, components: wrapSection(rest, accessory) }];
     const title = (rest.find(x => x?.type === 10 && x.content?.startsWith('### '))?.content ?? '').slice(4, 104);
     const gallery = { type: 12, items: [{ media: { url: `attachment://${name}` }, description: title || undefined }] };
     const row = rest.find(x => x?.type === 1);
     const at = row ? rest.indexOf(row) : rest.length;
-    return [{ ...c, components: [...rest.slice(0, at), gallery, ...rest.slice(at)] }];
+    return [{ ...c, components: wrapSection([...rest.slice(0, at), gallery, ...rest.slice(at)], accessory) }];
 }
 // 카드의 제목·내용·링크를 읽는다(편집 창에 미리 채워 넣는 값). 내용 = 맨 윗줄(-#)·제목(###)이 아닌 첫 글 칸, 소식 날짜·메모 줄(-#)은 그대로 둔다.
 function getCardFields(json) {
     const c = Array.isArray(json) ? json[0] : null;
     if (c?.type !== 17) return null;
-    const texts = c.components.filter(x => x?.type === 10);
-    const link = c.components.find(x => x?.type === 1)?.components?.find(b => b?.url);
+    const { flat } = unwrapSection(c.components);   // 아이콘이 붙은 카드는 글 칸이 섹션 안에 있다
+    const texts = flat.filter(x => x?.type === 10);
+    const link = flat.find(x => x?.type === 1)?.components?.find(b => b?.url);
     return {
         title: (texts.find(x => x.content?.startsWith('### '))?.content ?? '').slice(4),
         body: texts.find(x => !x.content?.startsWith('-# ') && !x.content?.startsWith('### '))?.content ?? '',
@@ -345,7 +383,8 @@ function getCardFields(json) {
 // 카드의 제목·내용·링크를 바꾼 새 JSON. 값이 undefined 면 그대로 두고, 내용이 빈 문자열이면 내용 칸을 뺀다. 링크는 비우면 그대로(버튼 유지).
 function setCardText(json, { title, body, url } = {}) {
     const c = json[0];
-    const comps = c.components.map(x => ({ ...x }));
+    const { flat, accessory } = unwrapSection(c.components);   // 아이콘이 붙은 카드는 펼쳐서 고친 뒤 다시 감싼다
+    const comps = flat.map(x => ({ ...x }));
     const header = comps[0];
     const legacyManual = header?.type === 10 && /^-# .+ · 길드봇$/.test(header.content);
     if (legacyManual) comps.shift();
@@ -367,7 +406,7 @@ function setCardText(json, { title, body, url } = {}) {
         if (row) row.components = row.components.map(b => b.url ? { ...b, url: link } : b);
         else comps.push({ type: 1, components: [{ type: 2, style: 5, label: BUTTON_LABEL, url: link }] });
     }
-    return [{ ...c, components: comps }];
+    return [{ ...c, components: wrapSection(comps, accessory) }];
 }
 // 디시 원글의 작성자와 본문 사진 후보(최대 max개). 사진은 Referer 가 있어야 받아지므로 봇이 내려받아 보여 준다.
 async function fetchPostImages(url, max = 6) {
@@ -385,7 +424,19 @@ function createWatcher({ sources, store, send, update, now = Date.now, logFail =
     // 점검용 기록(/관리 패널에 표시): 출처별 마지막 성공/실패 시각·연속 실패 횟수, 날짜별 올린 소식 수
     state.stats ??= { sources: {}, days: {} };
     state.posted ??= [];     // 최근에 올린 소식(메시지 id·제목) — /관리에서 잘못 올라온 소식을 골라 지우는 데 쓴다
-    const dayKey = () => new Date(now() + 9 * 3600_000).toISOString().slice(0, 10); // 한국 날짜
+    // 예전 코드는 공식 점검 안내도 패치 버전(1.043)으로 기록해서, 같은 버전의 패치노트가 '이미 알린 버전'으로 빠졌다.
+    // 그렇게 남은 기록(올린 소식 목록에서 공식 출처·제목에 '점검'인 카드)을 점검 전용 이름으로 옮긴다. 한 번 옮기면 다시 걸리지 않는다.
+    for (const [v, rec] of Object.entries(state.cards)) {
+        if (v.startsWith(MAINT_VERSION_PREFIX) || !rec?.id) continue;
+        const post = state.posted.find(p => p.id === rec.id);
+        if (!post || post.manual || post.label !== 'Update Information' || !/점검|Maintenance/i.test(post.title)) continue;
+        state.cards[MAINT_VERSION_PREFIX + v] = rec;
+        delete state.cards[v];
+        state.versions = state.versions.map(x => (x === `o:${v}` ? `o:${MAINT_VERSION_PREFIX}${v}` : x));
+        logInfo(`공식 점검 안내 기록을 패치 버전과 분리함 — ${post.title}`);
+        store.save();
+    }
+    const dayKey =() => new Date(now() + 9 * 3600_000).toISOString().slice(0, 10); // 한국 날짜
     const runtime = new Map(sources.map((s, i) => [s.id, { nextAt: now() + i * STAGGER_MS, fails: 0 }]));
 
     // 다른 출처가 최근 2주 안에 올린 카드와 제목이 많이 겹치면 같은 소식으로 본다.
@@ -860,6 +911,6 @@ async function previewSamples({ sources, post, edit, emojiIds = {}, wait = ms =>
 }
 
 module.exports = {
-    startNewsWatcher, getNewsStatus, getNewsPosts, forgetNewsPost, sendCustomNews, createWatcher, buildSources, buildPayload, stripThumbnailSections, backfillCardImage, cardPostUrl, setCardImage, getCardFields, setCardText, fetchPostImages, downloadImage, blockImageAuthor, NEWS_CHANNEL_ID, EMOJI_NAMES, EmptyListError,
+    startNewsWatcher, getNewsStatus, getNewsPosts, forgetNewsPost, sendCustomNews, createWatcher, buildSources, buildPayload, modernizeCardJson, backfillCardImage, cardPostUrl, setCardImage, getCardFields, setCardText, fetchPostImages, downloadImage, blockImageAuthor, NEWS_CHANNEL_ID, EMOJI_NAMES, EmptyListError,
     collectRecent, previewRecent, previewSamples, buildSamples, fetchEmojiIds, NEWS_TEST_GUILD_ID, NEWS_TEST_CHANNEL_ID,
 };

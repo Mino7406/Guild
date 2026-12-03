@@ -184,26 +184,38 @@ test('모든 카드의 버튼은 하나이고 이름은 "내용 보기"로 통�
     assert.deepEqual(b.map(x => [x.label, x.url]), [['🔗 내용 보기', 'https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.042.00.05.html']]);
 });
 
-test('출처 카드: 오른쪽 아이콘 없이 맨 윗줄에 출처 표기', () => {
+test('출처 카드: 와일즈 공식·깃허브만 오른쪽 아이콘, 디시·유튜브는 글만. 맨 윗줄에 출처 표기', () => {
     const sources = Object.fromEntries(buildSources({ YOUTUBE_API_KEY: 'k' }).map(s => [s.id, s]));
-    // 이모지 이름과 PNG 파일은 다시 쓸 수 있게 남아 있다
     assert.deepEqual(EMOJI_NAMES, { official: 'news_wilds', dc: 'news_dcinside', youtube: 'news_youtube', reframework: 'news_github' });
     for (const name of Object.values(EMOJI_NAMES)) assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'emojis', `${name}.png`)), name);
     const ids = { official: '111', dc: '222', youtube: '333', reframework: '444' };
     const entry = { title: '제목', url: 'https://example.com/x', at: 1, kinds: [], platforms: [], summary: '' };
-    for (const id of ['official', 'dc', 'dcbest', 'reframework', 'youtube']) {
+    const headOf = json => (json.components[0].type === 9 ? json.components[0].components[0] : json.components[0]).content;
+    for (const id of ['official', 'reframework']) {
+        const json = buildPayload(sources[id], entry, { include: true, kind: { label: '패치노트' } }, ids).components[0].toJSON();
+        assert.equal(json.components[0].type, 9, `${id}: 아이콘 섹션 없음`);
+        assert.equal(json.components[0].accessory.media.url, `https://cdn.discordapp.com/emojis/${ids[id]}.png?size=128`);
+        assert.equal(headOf(json), `-# 패치노트 · ${sources[id].label}`, id);
+        // 이모지가 아직 등록 전이면 아이콘 없이 글만
+        const plain = buildPayload(sources[id], entry, { include: true, kind: { label: '패치노트' } }, {}).components[0].toJSON();
+        assert.ok(plain.components.every(c => !c.accessory), `${id}: 이모지 없는데 아이콘이 붙음`);
+    }
+    for (const id of ['dc', 'dcbest', 'youtube']) {
         // 이모지가 등록돼 있어도, 썸네일 값이 있어도 오른쪽 아이콘(썸네일)은 붙지 않는다
         const v = { include: true, kind: { label: '패치노트' }, thumb: 'https://x/share.png', ...(id === 'youtube' ? { videoCard: true } : {}) };
         const json = buildPayload(sources[id], entry, v, ids).components[0].toJSON();
         assert.ok(!/emojis\/|share\.png/.test(JSON.stringify(json)), `${id}: 아이콘이 남아 있음`);
         assert.ok(json.components.every(c => !c.accessory), `${id}: 썸네일 섹션이 남아 있음`);
-        // 출처는 맨 윗줄 '종류 · 출처'로 유지된다(이모지 없이)
-        const head = json.components[0].content;
-        assert.equal(head, `-# 패치노트 · ${sources[id].label}`, id);
+        assert.equal(headOf(json), `-# 패치노트 · ${sources[id].label}`, id);
     }
-    // 공식 링크가 확인된 디시 글은 공식 출처 이름으로 표기된다
+    // 섹션에는 글 칸이 3개까지만: 넘치는 칸(날짜·메모 줄)은 섹션 아래에 따로 둔다
+    const full = buildPayload(sources.official, { ...entry, summary: '요약' }, { include: true, kind: { label: '패치노트' }, detail: '요약', note: '배포일 2026년 12월 3일' }, ids).components[0].toJSON();
+    assert.equal(full.components[0].components.length, 3);
+    assert.deepEqual([full.components[1].type, full.components[1].content], [10, '-# 배포일 2026년 12월 3일']);
+    // 공식 링크가 확인된 디시 글은 공식 출처 이름과 공식 아이콘으로 표기된다
     const fan = buildPayload(sources.dc, entry, { include: true, kind: { label: '패치노트' }, sourceLabel: 'Update Information', emojiSource: 'official' }, ids).components[0].toJSON();
-    assert.equal(fan.components[0].content, '-# 패치노트 · Update Information');
+    assert.equal(headOf(fan), '-# 패치노트 · Update Information');
+    assert.match(fan.components[0].accessory.media.url, /emojis\/111\.png/);
     // 유튜브 카드: 영상 썸네일(큰 이미지)이 들어간다
     const yt = buildPayload(sources.youtube, { ...entry, url: 'https://www.youtube.com/watch?v=ll0G8-nbT7o' }, { include: true, kind: { label: 'k' }, videoCard: true }, {});
     assert.match(JSON.stringify(yt.components[0].toJSON()), /i\.ytimg\.com\/vi\/ll0G8-nbT7o\/maxresdefault\.jpg/);
@@ -364,26 +376,61 @@ test('개념글 점수: 이유가 함께 나오고 기준 점수는 2점', () =>
     assert.equal(p.PASS_SCORE, 2);
 });
 
-test('예전 카드(오른쪽 썸네일 섹션)를 글만 있는 카드로 고친다', () => {
-    const { stripThumbnailSections } = require('../news/watcher');
+test('카드 최신화: 디시 카드의 오른쪽 썸네일 섹션은 글만 있는 카드로 고친다', () => {
+    const { modernizeCardJson } = require('../news/watcher');
     const old = [{ type: 17, accent_color: 1, components: [
-        { type: 9, components: [{ type: 10, content: '-# 패치노트 · 공식' }, { type: 10, content: '### 제목' }], accessory: { type: 11, media: { url: 'https://cdn.discordapp.com/emojis/1.png' } } },
+        { type: 9, components: [{ type: 10, content: '-# 패치노트 · 몬스터헌터 시리즈 갤러리 ⓜ' }, { type: 10, content: '### 제목' }], accessory: { type: 11, media: { url: 'https://cdn.discordapp.com/emojis/1.png' } } },
         { type: 12, items: [{ media: { url: 'https://cdn.discordapp.com/attachments/1/2/pic.png?ex=a&is=b&hm=c' } }] },
         { type: 1, components: [{ type: 2, style: 5, label: '🔗 내용 보기', url: 'https://x' }] },
     ] }];
-    const fixed = stripThumbnailSections(old);
+    const ids = { official: '111', dc: '222', reframework: '444' };
+    const fixed = modernizeCardJson(old, ids);
     assert.deepEqual(fixed[0].components.map(c => c.type), [10, 10, 12, 1]);
     assert.equal(fixed[0].components[2].items[0].media.url, 'attachment://pic.png');
     // 이미 최신인 카드는 건드리지 않는다
-    assert.equal(stripThumbnailSections(fixed), null);
+    assert.equal(modernizeCardJson(fixed, ids), null);
+});
+
+test('카드 최신화: 와일즈 공식·깃허브 카드는 오른쪽 아이콘을 다시 붙이고, 이미 붙어 있으면 건드리지 않는다', () => {
+    const { modernizeCardJson } = require('../news/watcher');
+    const ids = { official: '111', reframework: '444' };
+    const card = label => [{ type: 17, accent_color: label === 'Update Information' ? 0xd9822b : 0x24292f, components: [
+        { type: 10, content: `-# 패치노트 · ${label}` }, { type: 10, content: '### 제목' }, { type: 10, content: '요약' }, { type: 10, content: '-# 배포일' },
+        { type: 1, components: [{ type: 2, style: 5, label: '🔗 내용 보기', url: 'https://x' }] },
+    ] }];
+    for (const [label, id] of [['Update Information', '111'], ['REFramework (GitHub)', '444']]) {
+        const fixed = modernizeCardJson(card(label), ids);
+        assert.deepEqual(fixed[0].components.map(c => c.type), [9, 10, 1], label);
+        assert.equal(fixed[0].components[0].components.length, 3);
+        assert.equal(fixed[0].components[0].accessory.media.url, `https://cdn.discordapp.com/emojis/${id}.png?size=128`);
+        assert.equal(modernizeCardJson(fixed, ids), null, `${label}: 두 번째에는 바꿀 게 없어야 함`);
+        // 이모지를 못 읽었으면(빈 표) 아이콘을 새로 붙이지도, 이미 붙은 아이콘을 빼지도 않는다
+        assert.equal(modernizeCardJson(card(label), {}), null);
+        assert.equal(modernizeCardJson(fixed, {}), null);
+    }
 });
 
 test('카드 최신화: 예전 주황 띠도 출처별 색으로 바꾸고, 이미 맞으면 건드리지 않는다', () => {
-    const { stripThumbnailSections } = require('../news/watcher');
+    const { modernizeCardJson } = require('../news/watcher');
     const card = (label, color) => [{ type: 17, accent_color: color, components: [{ type: 10, content: `-# 점검 예고 · ${label}` }, { type: 10, content: '### 제목' }] }];
-    assert.equal(stripThumbnailSections(card('몬스터헌터 시리즈 갤러리 ⓜ', 0xd9822b))[0].accent_color, 0x3b4890);
-    assert.equal(stripThumbnailSections(card('Update Information', 0xd9822b)), null);
-    assert.equal(stripThumbnailSections(card('몬스터헌터 시리즈 갤러리 ⓜ', 0x3b4890)), null);
+    assert.equal(modernizeCardJson(card('몬스터헌터 시리즈 갤러리 ⓜ', 0xd9822b))[0].accent_color, 0x3b4890);
+    assert.equal(modernizeCardJson(card('Update Information', 0xd9822b)), null);
+    assert.equal(modernizeCardJson(card('몬스터헌터 시리즈 갤러리 ⓜ', 0x3b4890)), null);
+});
+
+test('아이콘이 붙은 카드도 편집(제목·내용·링크·사진)이 섹션을 유지한 채 된다', () => {
+    const { getCardFields, setCardText, setCardImage } = require('../news/watcher');
+    const sources = Object.fromEntries(buildSources({}).map(s => [s.id, s]));
+    const json = [buildPayload(sources.official, { title: '업데이트 개요', url: 'https://example.com/x', at: 1 }, { include: true, kind: { label: '패치노트' }, detail: '요약', note: '배포일' }, { official: '111' }).components[0].toJSON()];
+    assert.deepEqual(getCardFields(json), { title: '업데이트 개요', body: '요약', url: 'https://example.com/x' });
+    const edited = setCardText(json, { title: '새 제목', body: '새 요약', url: 'https://example.com/y' });
+    assert.equal(edited[0].components[0].type, 9);
+    assert.match(edited[0].components[0].accessory.media.url, /emojis\/111/);
+    assert.deepEqual(getCardFields(edited), { title: '새 제목', body: '새 요약', url: 'https://example.com/y' });
+    const pictured = setCardImage(edited, 'p.png');
+    assert.deepEqual(pictured[0].components.map(c => c.type), [9, 10, 12, 1]);
+    assert.equal(pictured[0].components[2].items[0].description, '새 제목');
+    assert.deepEqual(setCardImage(pictured, null)[0].components.map(c => c.type), [9, 10, 1]);
 });
 
 test('카드 최신화: 사진 없던 디시 카드에 원글 사진을 채운다(채울 게 없으면 null)', async () => {

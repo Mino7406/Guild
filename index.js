@@ -6,7 +6,7 @@ const path = require('path');
 const token = process.env.DISCORD_TOKEN;
 const { Agent, request } = require('undici');
 const { flushAll, createStore } = require('./store');
-const { startNewsWatcher, getNewsStatus, getNewsPosts, forgetNewsPost, sendCustomNews, stripThumbnailSections, backfillCardImage, cardPostUrl, setCardImage, getCardFields, setCardText, fetchPostImages, downloadImage, blockImageAuthor, NEWS_CHANNEL_ID, buildSources, previewSamples, previewRecent, fetchEmojiIds, NEWS_TEST_GUILD_ID, NEWS_TEST_CHANNEL_ID } = require('./news/watcher');
+const { startNewsWatcher, getNewsStatus, getNewsPosts, forgetNewsPost, sendCustomNews, modernizeCardJson, backfillCardImage, cardPostUrl, setCardImage, getCardFields, setCardText, fetchPostImages, downloadImage, blockImageAuthor, NEWS_CHANNEL_ID, buildSources, previewSamples, previewRecent, fetchEmojiIds, NEWS_TEST_GUILD_ID, NEWS_TEST_CHANNEL_ID } = require('./news/watcher');
 const { decideAccess, canToggleLock } = require('./card-lock');
 
 // 디스코드 API 연결을 60초까지 유지한다. 기본값(약 4초)이면 잠깐만 안 써도 연결이 끊겨서
@@ -631,18 +631,19 @@ async function fetchRecentNewsPosts(limit = 10) {
     }
 }
 
-// 소식 채널의 예전 카드(오른쪽 아이콘·옛 띠 색)를 지금 모양으로 고친다. 사진 없는 디시 카드는 원글 사진을 채우되,
-// 디시에 요청이 몰리지 않게 한 번 시도한 카드는 봇이 켜져 있는 동안 다시 시도하지 않고, 한 번에 3장까지만 채운다.
+// 소식 채널의 예전 카드를 지금 모양으로 고친다(와일즈 공식·깃허브는 오른쪽 아이콘을 붙이고, 디시·유튜브는 빼고, 띠 색은 출처별로).
+// 사진 없는 디시 카드는 원글 사진을 채우되, 디시에 요청이 몰리지 않게 한 번 시도한 카드는 봇이 켜져 있는 동안 다시 시도하지 않고, 한 번에 3장까지만 채운다.
 const photoTried = new Set();
 async function modernizeCards() {
     const channel = await client.channels.fetch(NEWS_CHANNEL_ID);
     const messages = await channel.messages.fetch({ limit: 100 });
+    const emojiIds = await fetchEmojiIds(client);   // 못 읽으면 빈 표 → 아이콘은 새로 붙이지 않고, 이미 붙은 아이콘은 그대로 둔다
     const r = { fixed: 0, skipped: 0, failed: 0, pictured: 0 };
     let fills = 0;
     for (const m of messages.values()) {
         if (m.author.id !== client.user.id) continue;
         const json = cardJson(m);
-        const stripped = stripThumbnailSections(json);
+        const stripped = modernizeCardJson(json, emojiIds);
         let filled = null;
         if (fills < 3 && !photoTried.has(m.id) && cardPostUrl(stripped ?? json)) {
             photoTried.add(m.id);
