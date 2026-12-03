@@ -145,6 +145,11 @@ function findOfficialUpdateLink(html) {
     const m = dcBodyHtml(html).match(OFFICIAL_UPDATE_URL_RE);
     return m ? { url: `https://info.monsterhunter.com/wilds/update/ko-kr/Ver.${m[1]}.html`, version: m[1] } : null;
 }
+// 주소 자체가 공식 업데이트 페이지(…/wilds/update/<언어>/Ver.x.html)면 그 버전, 아니면 null. 관리자가 직접 올린 공식 링크를 알아보는 데 쓴다.
+const OFFICIAL_UPDATE_PAGE_RE = new RegExp(`^${OFFICIAL_UPDATE_URL_RE.source}(?:[?#].*)?$`, 'i');
+function officialUpdateVersion(url) {
+    return OFFICIAL_UPDATE_PAGE_RE.exec(String(url ?? '').trim())?.[1] ?? null;
+}
 // 제목 속 와일즈 버전 번호(1.042 / 1.042.00.03 꼴)
 function versionsOf(text) {
     return [...new Set([...String(text).matchAll(/\bVer\.?\s*(1\.0\d{2}(?:\.\d{2}){0,2})/gi)].map(m => m[1]))];
@@ -361,7 +366,7 @@ function confirmBody(body) {
 module.exports = {
     decodeEntities,
     cleanDcTitle, parseOfficialList, parseDcList, parseDcBody, dcPostInfo, dcEvidence, dcNewsScore, NOISE_TITLE_RE, PASS_SCORE, parseYoutubePlaylist, parseGithubReleases, REFRAMEWORK_API,
-    parseSteamEvents, classifySteam, STEAM_EVENTS_API, findOfficialUpdateLink, versionsOf,
+    parseSteamEvents, classifySteam, STEAM_EVENTS_API, findOfficialUpdateLink, officialUpdateVersion, versionsOf,
     classifyTitle, confirmBody, classifyYoutube, kindOf, tokenize, similarTitles,
     EVENT_KIND, GENERAL_KIND, OFFICIAL_BASE, YT_UPLOADS_PLAYLIST, KST_MS,
 };

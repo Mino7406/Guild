@@ -602,6 +602,39 @@ test('24b 예전 코드가 점검 안내를 패치 버전으로 기록해 둔 �
     record('운영 기록 옮기기', '예전 코드가 남긴 점검 안내 기록 때문에 패치노트가 빠지지 않음', true);
 });
 
+test('25 관리자가 공식 업데이트 페이지 링크로 직접 올리면, 같은 버전의 스팀 패치노트·디시 제보는 카드를 또 내지 않는다', async () => {
+    const { w } = setup({ init: baseInit() });
+    await run(w, 12);
+    w.recordPost('manual-1', 'Ver.1.043.00.00 업데이트', '공식 소식', 'https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.043.00.00.html');
+    clock.t += 60 * MIN;
+    routes.official = withSteam([steamEvent('9102', '업데이트 개요 (Ver.1.043.00.00)', clock.t - MIN)], routes.official);
+    routes.dcView = { '1301': dcView('<img src="a.jpg">') };
+    routes.dc = dcHtml([[1301, 'Ver.1.043.00.00 패치노트.jpg', clock.t - MIN], [100, '기존 와일즈 글', T0 - 3600e3], [99, '아웃랜더스 기존 글', T0 - 7200e3]]);
+    await run(w, 10);
+    assert.deepEqual(sent.map(s => s.title), [], setup.logs.join('\n'));
+    assert.equal(edits.length, 0, '관리자가 쓴 카드를 스팀 내용으로 덮어쓰면 안 됨');
+    record('관리자 직접 올림 뒤 스팀', '공식 링크로 직접 올린 버전은 스팀 패치노트·디시 제보가 다시 올리지 않음', true);
+});
+
+test('25b 관리자가 스팀 공지 링크를 언어 표시(?l=koreana) 없이 붙여 올려도 같은 스팀 공지는 다시 올리지 않는다', async () => {
+    const { w } = setup({ init: baseInit() });
+    await run(w, 12);
+    w.recordPost('manual-2', '업데이트 개요', '공식 소식', 'https://store.steampowered.com/news/app/2246340/view/9103');
+    routes.official = withSteam([steamEvent('9103', '업데이트 개요 (Ver.1.043.00.00)', clock.t - MIN)], routes.official);
+    await run(w, 10);
+    assert.deepEqual(sent.map(s => s.title), [], setup.logs.join('\n'));
+});
+
+test('25c 관리자가 직접 올린 카드를 지우면, 같은 버전의 스팀 패치노트는 자동으로 올라간다', async () => {
+    const { w } = setup({ init: baseInit() });
+    await run(w, 12);
+    w.recordPost('manual-3', 'Ver.1.043.00.00 업데이트', '공식 소식', 'https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.043.00.00.html');
+    w.forget('manual-3');
+    routes.official = withSteam([steamEvent('9104', '업데이트 개요 (Ver.1.043.00.00)', clock.t - MIN)], routes.official);
+    await run(w, 10);
+    assert.deepEqual(sent.map(s => s.title), ['업데이트 개요 (Ver.1.043.00.00)'], setup.logs.join('\n'));
+});
+
 test('17 디시 패치노트 글에 링크 없이 사진뿐이면 디시 제보로 표기하고 버튼(내용 보기)이 디시 원글로 간다', async () => {
     const { w } = setup({ init: baseInit() });
     await run(w, 12);

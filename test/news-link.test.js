@@ -28,6 +28,20 @@ test('페이지 메타데이터에서 제목과 상대 경로 이미지를 읽�
 test('추적 파라미터와 페이지 앵커가 달라도 같은 소식 링크로 비교한다', () => {
     assert.equal(newsLinkKey('https://example.com/news?id=5&utm_source=share#top'), 'https://example.com/news?id=5');
     assert.equal(newsLinkKey('https://youtu.be/abcdefghijk?t=30'), newsLinkKey('https://youtube.com/shorts/abcdefghijk'));
+    // 스팀 공지는 언어 표시(?l=koreana)·주소 모양이 달라도 같은 공지로 본다
+    const steam = newsLinkKey('https://store.steampowered.com/news/app/2246340/view/668383840418398783?l=koreana');
+    assert.equal(newsLinkKey('https://store.steampowered.com/news/app/2246340/view/668383840418398783'), steam);
+    assert.equal(newsLinkKey('https://store.steampowered.com/news/app/2246340/view/668383840418398783/?l=english&snr=1_2108_9__2107'), steam);
+    assert.notEqual(newsLinkKey('https://store.steampowered.com/news/app/2246340/view/668380665149915562'), steam);
+    assert.equal(newsLinkKey('https://steamcommunity.com/games/2246340/announcements/detail/668383840418398783'), steam);
+});
+
+test('공식 업데이트 페이지 주소에서만 버전을 읽는다(다른 주소에 섞여 있으면 무시)', () => {
+    const { officialUpdateVersion } = require('../news/parse');
+    assert.equal(officialUpdateVersion('https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.043.00.00.html'), '1.043.00.00');
+    assert.equal(officialUpdateVersion('https://info.monsterhunter.com/wilds/update/en-us/Ver.1.043.00.00.html?x=1'), '1.043.00.00');
+    assert.equal(officialUpdateVersion('https://info.monsterhunter.com/wilds/update/ko-kr/'), null);
+    assert.equal(officialUpdateVersion('https://example.com/?u=https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.043.00.00.html'), null);
 });
 
 test('기존 카드의 유튜브 링크와 중복되면 새 메시지를 전송하지 않는다', async () => {

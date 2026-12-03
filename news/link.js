@@ -1,7 +1,7 @@
 const { lookup } = require('node:dns');
 const { BlockList, isIP } = require('node:net');
 const { Agent, fetch } = require('undici');
-const { decodeEntities } = require('./parse');
+const { decodeEntities, officialUpdateVersion } = require('./parse');
 
 const reserved = new BlockList();
 for (const [address, bits] of [
@@ -42,11 +42,21 @@ function videoId(url) {
     return /^[\w-]{11}$/.test(id ?? '') ? id : null;
 }
 
+// 스팀 공지 주소(상점 news/app/<앱>/view/<번호> · 커뮤니티 games/<앱>/announcements/detail/<번호>)를 언어 표시(?l=koreana) 없이 한 모양으로
+function steamNewsKey(url) {
+    const host = url.hostname.toLowerCase();
+    const m = host === 'store.steampowered.com' ? /^\/news\/app\/(\d+)\/view\/(\d+)\/?$/.exec(url.pathname)
+        : host === 'steamcommunity.com' ? /^\/games\/(\d+)\/announcements\/detail\/(\d+)\/?$/.exec(url.pathname) : null;
+    return m ? `https://store.steampowered.com/news/app/${m[1]}/view/${m[2]}` : null;
+}
+
 function newsLinkKey(value) {
     const url = webUrl(value);
     if (!url) return null;
     const id = videoId(url);
     if (id) return `https://www.youtube.com/watch?v=${id}`;
+    const steam = steamNewsKey(url);
+    if (steam) return steam;
     url.hash = '';
     for (const key of [...url.searchParams.keys()]) {
         if (/^utm_/i.test(key) || ['fbclid', 'gclid'].includes(key)) url.searchParams.delete(key);
@@ -130,6 +140,9 @@ async function resolveNewsLink(value) {
             metadata = pageMetadata(page.content, page.url);
         }
     } catch { /* 제목은 관리자 입력으로 보완할 수 있다. */ }
+    // 공식 업데이트 사이트는 봇 서버의 접속을 막아(403) 제목을 읽을 수 없다. 주소의 버전으로 제목을 만든다(관리자가 제목을 쓰면 그게 우선).
+    const ver = officialUpdateVersion(link);
+    if (ver && !metadata.title) metadata.title = `Ver.${ver} 업데이트`;
     return { ...metadata, url: link, label };
 }
 

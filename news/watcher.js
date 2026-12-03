@@ -536,7 +536,7 @@ function createWatcher({ sources, store, send, update, now = Date.now, logFail =
             if (verdict.include && verdict.merge && verdict.versions?.length) {
                 const rec = findCard(verdict.versions);
                 if (rec?.merged) {
-                    logInfo(`${source.label}: 이미 상세로 갱신한 버전이라 건너뜀 — ${e.title}`);
+                    logInfo(`${source.label}: ${rec.manual ? '관리자가 직접 올린 버전이라' : '이미 상세로 갱신한 버전이라'} 건너뜀 — ${e.title}`);
                     mark(e);
                     continue;
                 }
@@ -640,6 +640,11 @@ function createWatcher({ sources, store, send, update, now = Date.now, logFail =
     // 관리자가 /관리에서 직접 올린 소식도 같은 기록(삭제 목록·오늘 올린 수)에 남긴다
     function recordPost(id, title, label, url) {
         state.posted = [...state.posted, { id, title: String(title).slice(0, 80), label, url, manual: true, at: now() }].slice(-25);
+        // 공식 업데이트 페이지 링크로 직접 올렸으면 그 버전을 '상세까지 알린 공식 카드'로 기록한다.
+        // 그래야 뒤에 올라오는 같은 버전의 스팀 패치노트·디시 제보가 카드를 또 내지 않고, 관리자가 쓴 카드를 스팀 내용으로 덮어쓰지도 않는다.
+        // 이 카드를 지우면(forget) 기록도 빠져서 스팀 패치노트가 자동으로 올라간다.
+        const ver = parse.officialUpdateVersion(url);
+        if (ver) state.cards[ver] = { at: now(), id, url, tier: 'official', merged: true, img: null, manual: true };
         const d = dayKey();
         state.stats.days[d] = (state.stats.days[d] ?? 0) + 1;
         store.save();
