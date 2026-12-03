@@ -6,7 +6,7 @@ const path = require('path');
 const token = process.env.DISCORD_TOKEN;
 const { Agent, request } = require('undici');
 const { flushAll, createStore } = require('./store');
-const { startNewsWatcher, getNewsStatus, getNewsPosts, forgetNewsPost, sendCustomNews, modernizeCardJson, backfillCardImage, cardPostUrl, setCardImage, getCardFields, setCardText, fetchPostImages, downloadImage, blockImageAuthor, NEWS_CHANNEL_ID, buildSources, previewSamples, previewRecent, fetchEmojiIds, NEWS_TEST_GUILD_ID, NEWS_TEST_CHANNEL_ID } = require('./news/watcher');
+const { startNewsWatcher, getNewsStatus, getNewsPosts, forgetNewsPost, sendCustomNews, modernizeCardJson, backfillCardImage, cardPostUrl, setCardImage, getCardFields, setCardText, fetchPostImages, downloadImage, blockImageAuthor, NEWS_CHANNEL_ID, buildSources, previewSamples, previewRecent, fetchEmojiIds, NEWS_TEST_GUILD_ID, NEWS_TEST_CHANNEL_ID, upgradeOfficialCard } = require('./news/watcher');
 const { decideAccess, canToggleLock } = require('./card-lock');
 
 // 디스코드 API 연결을 60초까지 유지한다. 기본값(약 4초)이면 잠깐만 안 써도 연결이 끊겨서
@@ -642,8 +642,10 @@ async function modernizeCards() {
     let fills = 0;
     for (const m of messages.values()) {
         if (m.author.id !== client.user.id) continue;
-        const json = cardJson(m);
-        const stripped = modernizeCardJson(json, emojiIds);
+        // 공식 업데이트 링크만 넣어 올린 카드는 먼저 공식 카드로 다시 만든다(공식 페이지를 못 읽으면 그대로 둔다)
+        const upgraded = await upgradeOfficialCard(cardJson(m), emojiIds).catch(() => null);
+        const json = upgraded ?? cardJson(m);
+        const stripped = modernizeCardJson(json, emojiIds) ?? upgraded;
         let filled = null;
         if (fills < 3 && !photoTried.has(m.id) && cardPostUrl(stripped ?? json)) {
             photoTried.add(m.id);

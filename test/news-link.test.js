@@ -56,3 +56,78 @@ test('기존 카드의 유튜브 링크와 중복되면 새 메시지를 전송�
     const client = { user: { id: 'bot' }, channels: { fetch: async () => channel } };
     assert.deepEqual(await sendCustomNews(client, { url: 'https://youtu.be/abcdefghijk' }), { message, duplicate: true });
 });
+
+// 공식 업데이트 상세 페이지(실제 페이지 구조를 줄인 것)
+const OFFICIAL_URL = 'https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.043.00.00.html';
+const OFFICIAL_PAGE = `<html><head><title>Ver.1.043.00.00｜Update Information｜MONSTER HUNTER WILDS｜CAPCOM</title></head><body>`
+    + `<dl class="detail_list"><div><dt><span>배포 일시</span></dt><dd><ul><li>2026년 12월 3일(목) JST_13:30(UTC_4:30)</li></ul></dd></div></dl>`
+    + `<div class="content"><h3 class="content_ttl"><span class="content_ttl_txt">주요 추가 요소 / 사양 변경</span></h3><div class="content_inner"><h4 class="content_inner_heading"><span class="content_inner_heading_txt">【시스템】</span></h4><ul class="content_inner_list">`
+    + `<li class="content_inner_txt"><p class="content_inner_lead">・Nintendo Switch 2 버전과의 크로스 플레이가 지원됩니다.</p></li></ul></div></div>`
+    + `<div class="content"><h3 class="content_ttl"><span class="content_ttl_txt">오류 수정 / 게임 밸런스 조정 외</span></h3><div class="content_inner"><ul class="content_inner_list"><li class="content_inner_txt"><p class="content_inner_lead">・텍스트 오탈자가 수정됩니다.</p></li></ul></div></div></body></html>`;
+const texts = json => {
+    const out = [];
+    (function walk(x) { if (!x || typeof x !== 'object') return; if (typeof x.content === 'string') out.push(x.content); Object.values(x).forEach(walk); })(json);
+    return out;
+};
+const buttonUrl = json => { let u; (function walk(x) { if (!x || typeof x !== 'object') return; if (x.style === 5 && x.url) u = x.url; Object.values(x).forEach(walk); })(json); return u; };
+
+test('공식 업데이트 링크만 넣어 직접 올리면 자동 알림과 같은 공식 카드로 올린다(공식 페이지는 브라우저 UA 로 읽는다)', async () => {
+    const realFetch = global.fetch;
+    const requests = [];
+    global.fetch = async (url, init = {}) => {
+        requests.push({ url: String(url), ua: init.headers?.['User-Agent'] ?? '' });
+        return new Response(OFFICIAL_PAGE, { status: 200 });
+    };
+    let sentPayload;
+    const channel = {
+        isTextBased: () => true,
+        messages: { fetch: async () => new Collection() },
+        send: async payload => { sentPayload = payload; return { id: 'm1' }; },
+    };
+    const client = { user: { id: 'bot' }, channels: { fetch: async () => channel } };
+    try {
+        await sendCustomNews(client, { url: OFFICIAL_URL });
+    } finally { global.fetch = realFetch; }
+    assert.deepEqual(requests.map(r => r.url), [OFFICIAL_URL]);
+    assert.match(requests[0].ua, /Chrome/);   // GuildBot UA 는 공식 사이트가 403 으로 막는다
+    const json = sentPayload.components[0].toJSON();
+    assert.deepEqual(texts(json), [
+        '-# 패치노트 · Update Information',
+        '### Ver.1.043.00.00 업데이트',
+        'Nintendo Switch 2 버전과의 크로스 플레이가 지원됩니다. · 텍스트 오탈자가 수정됩니다.',
+        '-# 배포일 2026년 12월 3일(목) · 주요 추가 요소 / 사양 변경 · 오류 수정 / 게임 밸런스 조정 외',
+    ]);
+    assert.equal(json.accent_color, 0xd9822b);
+    assert.equal(buttonUrl(json), OFFICIAL_URL);
+});
+
+test('링크만 넣어 올렸던 예전 공식 링크 카드는 공식 카드로 고치고(아이콘·요약·배포일), 이미 고친 카드는 건드리지 않는다', async () => {
+    const { upgradeOfficialCard } = require('../news/watcher');
+    const old = buildPayload({ id: 'custom', label: '길드봇' }, { url: OFFICIAL_URL, title: 'Ver.1.043.00.00 업데이트', at: Date.now() },
+        { kind: { id: 'custom', label: '공식 소식' }, detailMax: 1500, url: OFFICIAL_URL }, {}).components.map(c => c.toJSON());
+    const got = [];
+    const get = async url => { got.push(url); return OFFICIAL_PAGE; };
+    const next = await upgradeOfficialCard(old, { official: '99' }, get);
+    assert.deepEqual(got, [OFFICIAL_URL]);
+    assert.equal(next[0].components[0].type, 9);   // 오른쪽 공식 아이콘이 붙은 섹션
+    assert.match(next[0].components[0].accessory.media.url, /emojis\/99\.png/);
+    assert.deepEqual(texts(next), [
+        '-# 패치노트 · Update Information',
+        '### Ver.1.043.00.00 업데이트',
+        'Nintendo Switch 2 버전과의 크로스 플레이가 지원됩니다. · 텍스트 오탈자가 수정됩니다.',
+        '-# 배포일 2026년 12월 3일(목) · 주요 추가 요소 / 사양 변경 · 오류 수정 / 게임 밸런스 조정 외',
+    ]);
+    assert.equal(buttonUrl(next), OFFICIAL_URL);
+    assert.equal(await upgradeOfficialCard(next, { official: '99' }, get), null, '이미 공식 카드면 그대로');
+    assert.equal(got.length, 1, '이미 공식 카드면 공식 페이지도 읽지 않는다');
+    // 공식 페이지를 못 읽으면 빈 카드로 바꾸지 않고 다음 기회에 다시
+    assert.equal(await upgradeOfficialCard(old, {}, async () => { throw new Error('HTTP 403'); }), null);
+    // 관리자가 쓴 제목·내용은 그대로 둔다
+    const written = buildPayload({ id: 'custom', label: '길드봇' }, { url: OFFICIAL_URL, title: '스위치2 크로스플레이 업데이트', at: Date.now() },
+        { kind: { id: 'custom', label: '공식 소식' }, detail: '오늘 점검 끝나고 적용', detailMax: 1500, url: OFFICIAL_URL }, {}).components.map(c => c.toJSON());
+    const kept = texts(await upgradeOfficialCard(written, {}, get));
+    assert.deepEqual(kept.slice(0, 3), ['-# 패치노트 · Update Information', '### 스위치2 크로스플레이 업데이트', '오늘 점검 끝나고 적용']);
+    // 공식 업데이트 페이지가 아닌 카드는 대상이 아니다
+    const other = buildPayload({ id: 'custom', label: '길드봇' }, { url: 'https://example.com/news', title: '소식', at: Date.now() }, { kind: { id: 'custom', label: '웹 소식' }, url: 'https://example.com/news' }, {}).components.map(c => c.toJSON());
+    assert.equal(await upgradeOfficialCard(other, {}, get), null);
+});

@@ -17,6 +17,31 @@ test('공식 목록 파싱', () => {
     assert.equal(new Date(r[0].at + 9 * 3600e3).toISOString().slice(0, 10), '2026-10-27');
 });
 
+// 공식 업데이트 상세 페이지(실제 Ver.1.043.00.00 페이지 구조를 줄인 것)
+const OFFICIAL_PAGE = `<html><head><title>Ver.1.043.00.00｜Update Information｜MONSTER HUNTER WILDS｜CAPCOM</title></head><body>`
+    + `<article class="detail"><dl class="detail_list"><div><dt><span>배포 일시</span></dt><dd><ul><li>2026년 12월 3일(목) JST_13:30(UTC_4:30)</li><li><span class="small">※배포 시간은 예고 없이 변경될 수 있습니다.</span></li></ul></dd></div></dl></article><article class="contents">`
+    + `<div class="content"><h3 class="content_ttl"><span class="btn-laines top"></span> <span class="content_ttl_txt">주요 추가 요소 / 사양 변경</span></h3><div class="content_inner"><h4 class="content_inner_heading active"><span class="content_inner_heading_txt">【시스템】</span></h4><ul class="content_inner_list">`
+    + `<li class="content_inner_txt"><p class="content_inner_lead">・Nintendo Switch 2 버전과의 크로스 플레이가 지원됩니다.</p></li>`
+    + `<li class="content_inner_txt"><p class="content_inner_lead">※캐릭터 편집 변경과 관련된 자세한 내용은 아래 공식 사이트에서 확인해 주세요.</p></li>`
+    + `<li class="content_inner_txt"><p class="content_inner_lead br_sp_none">・'사냥꾼의 차림새 티켓'을<br/>10장씩 무료로 배포합니다.</p></li>`
+    + `<li class="content_inner_txt"><p class="content_inner_lead">・「역전왕 진 다하드」가 추가됩니다.<br/>※추후 이벤트 퀘스트로 배포 예정입니다.</p></li>`
+    + `<li class="content_inner_txt"><p class="content_inner_lead">・게임 내에서 사용 중인 폰트를 변경합니다.</p></li></ul></div></div>`
+    + `<div class="content"><h3 class="content_ttl"><span class="content_ttl_txt">오류 수정 / 게임 밸런스 조정 외</span></h3><div class="content_inner"><h4 class="content_inner_heading"><span class="content_inner_heading_txt">【기타】</span></h4><ul class="content_inner_list"><li class="content_inner_txt"><p class="content_inner_lead">・텍스트 오탈자가 수정됩니다.</p></li></ul></div></div>`
+    + `</article></body></html>`;
+
+test('공식 상세 페이지 파싱: 배포일·종류·항목(※ 안내 제외), 요약은 앞 항목 3개', () => {
+    const r = p.parseOfficialUpdate(OFFICIAL_PAGE);
+    assert.equal(r.version, '1.043.00.00');
+    assert.equal(r.dateText, '2026년 12월 3일(목)');
+    assert.deepEqual(r.kinds, ['주요 추가 요소 / 사양 변경', '오류 수정 / 게임 밸런스 조정 외']);
+    assert.deepEqual(r.items, ['Nintendo Switch 2 버전과의 크로스 플레이가 지원됩니다.', "'사냥꾼의 차림새 티켓'을 10장씩 무료로 배포합니다.", '「역전왕 진 다하드」가 추가됩니다.', '게임 내에서 사용 중인 폰트를 변경합니다.', '텍스트 오탈자가 수정됩니다.']);
+    assert.equal(r.summary, "Nintendo Switch 2 버전과의 크로스 플레이가 지원됩니다. · '사냥꾼의 차림새 티켓'을 10장씩 무료로 배포합니다. · 「역전왕 진 다하드」가 추가됩니다.");
+    // 큰 업데이트 페이지는 '배포 일시' 대신 '배포일'로 적혀 있다
+    assert.equal(p.parseOfficialUpdate(OFFICIAL_PAGE.replace('배포 일시', '배포일')).dateText, '2026년 12월 3일(목)');
+    // 구조가 바뀌어 아무것도 못 읽어도 터지지 않는다
+    assert.deepEqual(p.parseOfficialUpdate('<html>403 Forbidden</html>'), { version: null, dateText: null, kinds: [], areas: [], items: [], summary: '' });
+});
+
 // 실제 디시 목록 행 구조(말머리는 별도 td, 제목 링크 안에 <em> 아이콘)
 const row = (num, subj, title, date) => `<tr class="ub-content us-post" data-no="${num}"> <td class="gall_num">${num}</td> <td class="gall_subject">${subj}</td> <td class="gall_tit ub-word"> <a href="/mgallery/board/view/?id=capcommh&no=${num}" view-msg =""> <em class="icon_img icon_recomimg"></em>${title}</a> <a class="reply_numbox" href="#"><span class="reply_num">[16]</span></a> </td> <td class="gall_date" title="${date}">10:05</td> </tr>`;
 test('디시 목록 파싱: 광고·설문 줄 제외', () => {

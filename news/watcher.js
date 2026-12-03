@@ -1,7 +1,8 @@
 // 몬스터 헌터 와일즈(어센던스 포함) 소식을 지켜보다가 새 소식이 올라오면 #와일즈_소식 채널에 카드로 올린다.
 //
 // 출처 세 곳
-//  - official : 공식 패치노트·점검 공지(스팀 공개 공지 목록의 캡콤 한국어 공지; 공식 사이트는 서버 접속을 막아 쓰지 않음) — 10분마다
+//  - officialsite : 공식 업데이트 사이트의 업데이트 정보 일람(브라우저 UA 로 읽는다, 윤수봇과 같은 방식) — 3분마다
+//  - official : 점검 공지·패치노트(스팀 공개 공지 목록의 캡콤 한국어 공지) — 3분마다
 //  - reframework : REFramework-nightly GitHub 새 릴리즈 — 5분마다
 //  - youtube  : 캡콤아시아 업로드 목록 (YouTube Data API, 키는 .env 의 YOUTUBE_API_KEY) — 5분마다
 //  - dc       : 디시 몬갤 "공식" 말머리 글 중 와일즈 소식 — 5분마다 (제목으로 분류, 행사 글은 본문에서 와일즈 참여 확인)
@@ -64,6 +65,27 @@ async function fetchText(url, headers = {}) {
     return text;
 }
 
+// 공식 업데이트 사이트(info.monsterhunter.com)는 봇 이름이 든 User-Agent(GuildBot)나 UA 없는 요청을 403으로 막고, 브라우저 UA 는 열어 준다.
+// 윤수봇이 같은 서버에서 이 방식으로 읽고 있다(같은 서버에서 GuildBot UA 403 / 브라우저 UA 200 확인).
+const BROWSER_HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36' };
+const fetchOfficial = url => fetchText(url, BROWSER_HEADERS);
+const OFFICIAL_LABEL = 'Update Information';
+const OFFICIAL_SITE = { id: 'officialsite', label: OFFICIAL_LABEL };
+const officialPageUrl = version => `${parse.OFFICIAL_BASE}Ver.${version}.html`;   // 내용은 언제나 한국어 페이지에서 읽는다
+// 공식 업데이트 한 버전의 카드 내용. page: 상세 페이지(parse.parseOfficialUpdate), list: 업데이트 일람의 한 줄(상세를 못 읽었을 때 배포일·종류를 여기서).
+// 스팀 공지 카드와 같은 모양: 맨 윗줄 '패치노트 · Update Information', 요약(앞 항목 3개), '배포일 · 종류' 줄, 공식 아이콘.
+function officialUpdateVerdict(version, url, { page, list } = {}) {
+    const day = text => String(text ?? '').match(/\d{4}년\s*\d{1,2}월\s*\d{1,2}일(?:\([^)]*\))?/)?.[0] ?? null;
+    const date = day(page?.dateText) ?? day(list?.dateText);
+    const kinds = page?.kinds?.length ? page.kinds : list?.kinds ?? [];
+    return {
+        include: true, kind: parse.PATCH_KIND, title: `Ver.${version} 업데이트`, detail: page?.summary || null,
+        note: [date && `배포일 ${date}`, ...kinds].filter(Boolean).join(' · '),
+        sourceLabel: OFFICIAL_LABEL, emojiSource: 'official', url,
+        versions: [version], versionTier: 'official', merge: true,
+    };
+}
+
 // 본문 근거(링크·첨부·글자 수) — 개념글 알림의 낚시글 거르기에 쓴다. 실패해도 판단만 못 할 뿐 알림 자체에는 영향이 없다.
 function evidenceOf(html) {
     if (!html) return null;   // 본문을 못 읽은 경우: 근거를 알 수 없음(빈 근거와 구분)
@@ -97,8 +119,23 @@ const DC_BEST_LIST = 'https://gall.dcinside.com/mgallery/board/lists/?id=capcomm
 function buildSources(env = process.env) {
     const sources = [
         {
-            // 공식 업데이트 사이트(info.monsterhunter.com)는 서버 접속을 403으로 막아서, 같은 공지를 스팀 공개 공지 목록(한국어)으로 받는다.
-            id: 'official', pollMs: 3 * 60_000, maxFresh: 3, noDedup: true, maxAgeMs: 7 * 24 * 60 * 60_000, label: 'Update Information',
+            // 공식 업데이트 사이트의 '업데이트 정보 일람'(한 버전에 한 줄). 새 버전이 보이면 상세 페이지에서 배포일·주요 내용을 읽어 카드로 올린다.
+            // 같은 버전의 스팀 한국어 공지가 뒤에 오면 이미 상세까지 알린 버전이라 건너뛰고, 먼저 나간 디시 제보 카드가 있으면 그 카드를 이 내용으로 고친다.
+            id: OFFICIAL_SITE.id, pollMs: 3 * 60_000, maxFresh: 3, noDedup: true, maxAgeMs: 7 * 24 * 60 * 60_000, label: OFFICIAL_LABEL,
+            statusLabel: `${OFFICIAL_LABEL} · 공식 사이트`,
+            load: async () => parse.parseOfficialList(await fetchOfficial(parse.OFFICIAL_BASE)),
+            decide: async (e, io = {}) => {
+                const version = parse.officialUpdateVersion(e.url);
+                if (!version) return { include: false, reason: '업데이트 페이지 주소가 아님' };
+                // 상세를 못 읽어도 일람의 배포일·종류로 올린다(알림이 늦어지는 것보다 낫다)
+                const page = await (io.fetchText ?? fetchOfficial)(e.url).then(parse.parseOfficialUpdate).catch(() => null);
+                return officialUpdateVerdict(version, e.url, { page, list: e });
+            },
+        },
+        {
+            // 스팀 공개 공지 목록(한국어): 점검 안내와, 공식 사이트보다 먼저 올라온 패치노트를 받는다.
+            id: 'official', pollMs: 3 * 60_000, maxFresh: 3, noDedup: true, maxAgeMs: 7 * 24 * 60 * 60_000, label: OFFICIAL_LABEL,
+            statusLabel: `${OFFICIAL_LABEL} · 스팀 공지`,
             load: async () => parse.parseSteamEvents(await fetchText(parse.STEAM_EVENTS_API)),
             decide: e => {
                 const c = parse.classifySteam(e.title);
@@ -132,7 +169,7 @@ function buildSources(env = process.env) {
                 }
                 if (isPatch) {
                     // 원글에 공식 업데이트 페이지 링크가 있으면 공식으로 표기하고 버튼을 공식 페이지로 건다.
-                    // (공식 사이트는 서버 접속이 막혀 내용을 읽어 올 수는 없다. 자세한 내용은 스팀 한국어 공지가 올라오면 이어서 알린다)
+                    // (자세한 내용은 공식 사이트 일람이나 스팀 한국어 공지에서 새 버전을 보면 이 카드에 이어서 채운다)
                     const link = parse.findOfficialUpdateLink(html);
                     if (link) {
                         return {
@@ -659,6 +696,49 @@ const getNewsStatus = () => currentWatcher?.status() ?? null;
 const getNewsPosts = () => currentWatcher?.posts() ?? [];
 const forgetNewsPost = id => currentWatcher?.forget(id);
 
+// 공식 업데이트 상세 페이지를 읽어 나눈 결과. 못 읽으면 null(카드는 배포일·요약 없이도 올릴 수 있다).
+function readOfficialPage(version, get = fetchOfficial) {
+    return Promise.resolve().then(() => get(officialPageUrl(version))).then(parse.parseOfficialUpdate).catch(() => null);
+}
+// 공식 업데이트 페이지로 연결된 카드인데 공식 카드 모양(맨 윗줄 '종류 · Update Information')이 아니면 — 관리자가 링크만 넣어 올린 예전 카드 —
+// 공식 페이지를 읽어 공식 카드로 다시 만든다. 관리자가 쓴 제목·내용·사진은 그대로 둔다. 바꿀 게 없거나 공식 페이지를 못 읽으면 null(다음 기회에 다시).
+async function upgradeOfficialCard(json, emojiIds = {}, get = fetchOfficial) {
+    const c = Array.isArray(json) ? json[0] : null;
+    if (c?.type !== 17) return null;
+    const fields = getCardFields(json);
+    const version = parse.officialUpdateVersion(fields?.url);
+    if (!version) return null;
+    const { flat } = unwrapSection(c.components);
+    const head = flat[0]?.type === 10 ? flat[0].content ?? '' : '';
+    if (head.startsWith('-# ') && head.endsWith(` · ${OFFICIAL_LABEL}`)) return null;
+    const page = await readOfficialPage(version, get);
+    if (!page) return null;
+    const verdict = officialUpdateVerdict(version, fields.url, { page });
+    if (fields.title) verdict.title = fields.title;
+    if (fields.body) Object.assign(verdict, { detail: fields.body, detailMax: 1500 });
+    const media = flat.find(x => x?.type === 12)?.items?.[0]?.media?.url;
+    const own = /^https:\/\/(?:cdn|media)\.discordapp\.(?:com|net)\/attachments\/\d+\/\d+\/([^?#/]+)/.exec(media ?? '');
+    if (own) verdict.imageName = decodeURIComponent(own[1]);   // 봇이 첨부한 사진은 첨부파일을 그대로 가리킨다
+    else if (media) verdict.imageUrl = media;
+    return buildPayload(OFFICIAL_SITE, { url: fields.url, title: verdict.title, at: null }, verdict, emojiIds).components.map(x => x.toJSON());
+}
+// 켤 때 한 번: 소식 채널 최근 카드 중 공식 업데이트 링크만 있는 예전 카드를 공식 카드로 고친다(이미 공식 모양인 카드는 건드리지 않는다).
+async function upgradeOfficialCards(client, emojiIds) {
+    const channel = await client.channels.fetch(NEWS_CHANNEL_ID);
+    if (!channel?.isTextBased()) return 0;
+    const messages = await channel.messages.fetch({ limit: 50 });
+    let fixed = 0;
+    for (const m of messages.values()) {
+        if (m.author.id !== client.user.id) continue;
+        const next = await upgradeOfficialCard(m.components.map(x => (x.toJSON ? x.toJSON() : x)), emojiIds);
+        if (!next) continue;
+        await m.edit({ components: next, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+        fixed++;
+        console.log(`[소식] 공식 링크 카드를 공식 카드로 고침 — ${m.id}`);
+    }
+    return fixed;
+}
+
 // 관리자가 직접 쓴 소식을 소식 채널에 올린다. fields: { title, body?, url?, imageUrl?, label? } — 잘못된 입력은 Error 로 알려 준다.
 let customNewsQueue = Promise.resolve();
 function sendCustomNews(client, fields) {
@@ -693,13 +773,19 @@ async function postCustomNews(client, fields) {
     }
     const metadata = key ? await resolveNewsLink(inputUrl) : {};
     const url = metadata.url;
-    const title = String(fields.title ?? '').trim() || metadata.title;
+    // 공식 업데이트 페이지 링크면 자동 알림과 같은 공식 카드로 올린다(공식 페이지에서 배포일·주요 내용을 읽는다). 관리자가 쓴 제목·내용이 있으면 그걸 쓴다.
+    const officialVersion = parse.officialUpdateVersion(url);
+    const official = officialVersion ? officialUpdateVerdict(officialVersion, url, { page: await readOfficialPage(officialVersion) }) : null;
+    const title = String(fields.title ?? '').trim() || official?.title || metadata.title;
     if (!title) throw new Error(key ? '링크에서 제목을 가져오지 못했어요. 같은 링크와 제목을 입력해서 다시 제출해 주세요.' : '링크나 제목을 입력해 주세요.');
     const manualImage = fields.imageUrl?.trim();
-    const imageUrl = manualImage ? httpUrl(manualImage) : metadata.imageUrl;
+    const imageUrl = manualImage ? httpUrl(manualImage) : official ? undefined : metadata.imageUrl;
     if (manualImage && !imageUrl) throw new Error('이미지 주소는 http:// 또는 https:// 로 시작하는 주소여야 해요.');
-    const label = String(fields.label ?? '').trim().slice(0, 20) || metadata.label || '관리자 소식';
-    const verdict = { kind: { id: 'custom', label }, detail: String(fields.body ?? '').trim() || undefined, detailMax: 1500, url: url ?? undefined };
+    const label = official ? OFFICIAL_LABEL : String(fields.label ?? '').trim().slice(0, 20) || metadata.label || '관리자 소식';
+    const body = String(fields.body ?? '').trim() || undefined;
+    const verdict = official
+        ? { ...official, title, ...(body ? { detail: body, detailMax: 1500 } : {}) }
+        : { kind: { id: 'custom', label }, detail: body, detailMax: 1500, url: url ?? undefined };
     let files;
     if (imageUrl) {
         // 디시 사진은 직접 불러오기가 막혀 있어 봇이 내려받아 첨부하고, 그 밖의 주소는 그대로 쓴다
@@ -709,7 +795,9 @@ async function postCustomNews(client, fields) {
             verdict.imageName = img.name;
         } else verdict.imageUrl = imageUrl;
     }
-    const payload = buildPayload({ id: 'custom', label: '길드봇' }, { url: url ?? '', title, at: Date.now() }, verdict, {});
+    const payload = official
+        ? buildPayload(OFFICIAL_SITE, { url, title, at: Date.now() }, verdict, await fetchEmojiIds(client))
+        : buildPayload({ id: 'custom', label: '길드봇' }, { url: url ?? '', title, at: Date.now() }, verdict, {});
     if (files) payload.files = files;
     const message = await channel.send(payload);
     currentWatcher?.recordPost(message.id, title, label, url);
@@ -735,7 +823,9 @@ function startNewsWatcher(client, store, isPaused = () => false) {
             console.error('[소식] 봇 이모지 조회 실패(기본 모양으로 올림):', err.message);
         }
     };
-    refreshEmojis();
+    refreshEmojis()
+        .then(() => upgradeOfficialCards(client, emojiIds))
+        .catch(err => console.error('[소식] 공식 링크 카드 고치기 실패:', err.message));
     const send = async (source, entry, verdict) => {
         if (Object.keys(emojiIds).length < Object.keys(EMOJI_NAMES).length && Date.now() - emojiTriedAt > 10 * 60_000) await refreshEmojis();
         const channel = await client.channels.fetch(NEWS_CHANNEL_ID);
@@ -918,4 +1008,5 @@ async function previewSamples({ sources, post, edit, emojiIds = {}, wait = ms =>
 module.exports = {
     startNewsWatcher, getNewsStatus, getNewsPosts, forgetNewsPost, sendCustomNews, createWatcher, buildSources, buildPayload, modernizeCardJson, backfillCardImage, cardPostUrl, setCardImage, getCardFields, setCardText, fetchPostImages, downloadImage, blockImageAuthor, NEWS_CHANNEL_ID, EMOJI_NAMES, EmptyListError,
     collectRecent, previewRecent, previewSamples, buildSamples, fetchEmojiIds, NEWS_TEST_GUILD_ID, NEWS_TEST_CHANNEL_ID,
+    officialUpdateVerdict, upgradeOfficialCard,
 };

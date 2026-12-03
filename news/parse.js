@@ -37,6 +37,31 @@ function parseOfficialList(html) {
     return out;
 }
 
+// ── 공식 업데이트 상세 페이지 (…/ko-kr/Ver.1.043.00.00.html) ──────────────────────
+// 배포일, 종류(큰 제목: '주요 추가 요소 / 사양 변경' 등), 분야(【시스템】 등), 항목(・…)을 읽는다.
+// summary 는 스팀 공지 카드와 같은 모양: 앞 항목 3개를 ' · '로 이어 240자까지(※ 안내 줄은 뺀다).
+function parseOfficialUpdate(html) {
+    html = String(html ?? '');
+    const version = html.match(/<title>\s*Ver\.(\d+(?:\.\d+){1,3})/i)?.[1] ?? null;
+    const dateText = html.match(/배포\s*일(?:시)?<[\s\S]{0,300}?<li>\s*(\d{4}년\s*\d{1,2}월\s*\d{1,2}일(?:\([^)<]*\))?)/)?.[1] ?? null;
+    const kinds = [];
+    const headings = [];
+    const items = [];
+    for (const block of html.split('<div class="content">').slice(1)) {
+        const kind = block.match(/class="content_ttl_txt">([^<]+)</)?.[1];
+        if (kind) kinds.push(decodeEntities(kind).trim());
+        for (const m of block.matchAll(/class="content_inner_heading_txt">([^<]+)</g)) headings.push(decodeEntities(m[1]).trim());
+        for (const m of block.matchAll(/<p class="content_inner_lead[^"]*">([\s\S]*?)<\/p>/g)) {
+            const t = stripTags(m[1]).replace(/^[・·•]\s*/, '').replace(/\s*※.*$/, '');   // 항목 끝에 붙은 ※ 안내는 뺀다
+            if (t && !t.startsWith('※')) items.push(t);
+        }
+    }
+    const { areas } = steamMeta(headings.join(' '));
+    const text = items.slice(0, 3).join(' · ') || (areas.length ? `변경 분야: ${areas.join(' · ')}` : '');
+    const summary = text.length > 240 ? `${text.slice(0, 239)}…` : text;
+    return { version, dateText, kinds, areas, items, summary };
+}
+
 // ── 디시 몬갤 "공식" 말머리 목록 ────────────────────────────────────────────────
 // 글 번호가 숫자가 아닌 줄(광고·설문·공지)은 뺀다.
 // 디시 제목은 사진 파일 이름이 그대로 붙는 경우가 많다(예: "...예정.jpg"). 알림에는 확장자를 빼고 보여 준다.
@@ -365,7 +390,7 @@ function confirmBody(body) {
 
 module.exports = {
     decodeEntities,
-    cleanDcTitle, parseOfficialList, parseDcList, parseDcBody, dcPostInfo, dcEvidence, dcNewsScore, NOISE_TITLE_RE, PASS_SCORE, parseYoutubePlaylist, parseGithubReleases, REFRAMEWORK_API,
+    cleanDcTitle, parseOfficialList, parseOfficialUpdate, PATCH_KIND, parseDcList, parseDcBody, dcPostInfo, dcEvidence, dcNewsScore, NOISE_TITLE_RE, PASS_SCORE, parseYoutubePlaylist, parseGithubReleases, REFRAMEWORK_API,
     parseSteamEvents, classifySteam, STEAM_EVENTS_API, findOfficialUpdateLink, officialUpdateVersion, versionsOf,
     classifyTitle, confirmBody, classifyYoutube, kindOf, tokenize, similarTitles,
     EVENT_KIND, GENERAL_KIND, OFFICIAL_BASE, YT_UPLOADS_PLAYLIST, KST_MS,

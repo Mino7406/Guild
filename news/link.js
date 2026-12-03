@@ -128,6 +128,7 @@ async function resolveNewsLink(value) {
     const label = id ? '유튜브' : /(^|\.)dcinside\.com$/i.test(url.hostname) ? '커뮤니티'
         : /(^|\.)(monsterhunter\.com|capcom\.com|steampowered\.com)$/i.test(url.hostname) ? '공식 소식' : '웹 소식';
     let metadata = {};
+    const ver = officialUpdateVersion(link);
     try {
         if (id) {
             const endpoint = new URL('https://www.youtube.com/oembed');
@@ -135,13 +136,12 @@ async function resolveNewsLink(value) {
             const { content } = await readPage(endpoint);
             const result = JSON.parse(content);
             metadata = { title: result.title, imageUrl: webUrl(result.thumbnail_url)?.href };
-        } else {
+        } else if (!ver) {   // 공식 업데이트 페이지는 og 제목이 모든 버전에 같은 'Update Information…'이라 읽지 않는다(카드 내용은 watcher 가 공식 페이지에서 따로 읽는다)
             const page = await readPage(url);
             metadata = pageMetadata(page.content, page.url);
         }
     } catch { /* 제목은 관리자 입력으로 보완할 수 있다. */ }
-    // 공식 업데이트 사이트는 봇 서버의 접속을 막아(403) 제목을 읽을 수 없다. 주소의 버전으로 제목을 만든다(관리자가 제목을 쓰면 그게 우선).
-    const ver = officialUpdateVersion(link);
+    // 공식 업데이트 페이지는 주소의 버전으로 제목을 만든다(관리자가 제목을 쓰면 그게 우선).
     if (ver && !metadata.title) metadata.title = `Ver.${ver} 업데이트`;
     return { ...metadata, url: link, label };
 }

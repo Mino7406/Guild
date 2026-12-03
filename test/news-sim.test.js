@@ -34,18 +34,19 @@ function setup({ youtube = true, init = {} } = {}) {
     edits = [];
     sendFail = 0;
     updateFail = false;
-    routes = { official: officialHtml([['Ver.1.042.00.03', '2026년 10월 27일(화)', ['오류 수정'], ['PS5', 'Steam']]]), dc: dcHtml([]), dcBest: dcHtml([[90, '오래된 와일즈 개념글', T0 - 40 * 3600e3]]), yt: ytJson([]), gh: ghJson([]), dcView: {} };
+    routes = { site: siteHtml([['Ver.1.042.00.03', '2026년 10월 27일(화)', ['오류 수정']]]), siteView: {}, official: officialHtml([['Ver.1.042.00.03', '2026년 10월 27일(화)', ['오류 수정'], ['PS5', 'Steam']]]), dc: dcHtml([]), dcBest: dcHtml([[90, '오래된 와일즈 개념글', T0 - 40 * 3600e3]]), yt: ytJson([]), gh: ghJson([]), dcView: {} };
     Object.assign(routes, init);
     global.fetch = async (url) => {
         url = String(url);
-        const key = url.includes('store.steampowered.com') ? 'official'
+        const key = url.includes('info.monsterhunter.com') ? (url.endsWith('/ko-kr/') ? 'site' : 'siteView')
+            : url.includes('store.steampowered.com') ? 'official'
             : url.includes('gall.dcinside.com') && url.includes('/view/') ? 'dcView'
             : url.includes('gall.dcinside.com') && url.includes('exception_mode=recommend') ? 'dcBest'
             : url.includes('gall.dcinside.com') ? 'dc'
             : url.includes('googleapis.com') ? 'yt'
             : url.includes('api.github.com') ? 'gh' : 'other';
         calls[key] = (calls[key] ?? 0) + 1;
-        let v = key === 'dcView' ? routes.dcView[url.match(/no=(\d+)/)[1]] : routes[key];
+        let v = key === 'dcView' ? routes.dcView[url.match(/no=(\d+)/)[1]] : key === 'siteView' ? routes.siteView[url.match(/Ver\.([\d.]+)\.html/)[1]] : routes[key];
         if (typeof v === 'function') v = v();
         if (v === undefined) return new Response('not found', { status: 404 });
         if (typeof v === 'number') return new Response('err', { status: v });
@@ -92,6 +93,10 @@ const officialHtml = list => JSON.stringify({ events: list.map(([v, , kinds], i)
         rtime32_start_time: Math.floor(((clock?.t ?? T0) - 60_000 - i * 3600_000) / 1000),
         announcement_body: { body: ['[h2][b]배포일[/b][/h2]', '[b]2026년 11월 11일(수)[/b]', '[list]', `[*] ${kinds.join(' / ')}`, '[/list] https://example.com/x'].join('\n') } };
 }) });
+// 공식 업데이트 사이트: 업데이트 정보 일람([버전, 배포일, 종류]) · 버전별 상세 페이지(배포일, [종류, [항목]])
+const siteHtml = list => `<ul class="latest_update">${list.map(([v, date, kinds]) => `<li class="latest_update_list ${v.replace(/\./g, '-')}"><a href="./${v}.html"><p class="latest_update_list_ver">${v}</p><div><dl class="latest_update_list_date"><dt>배포일</dt><dd>${date}</dd></dl><dl class="latest_update_list_detail"><dt>【주요 업데이트 내용】</dt><dd><ul>${kinds.map(k => `<li>${k}</li>`).join('')}</ul></dd></dl></div></a></li>`).join('')}</ul>`;
+const sitePage = (date, sections) => `<title>Ver.x｜Update Information</title><dl class="detail_list"><div><dt><span>배포 일시</span></dt><dd><ul><li>${date} JST_13:30(UTC_4:30)</li></ul></dd></div></dl>`
+    + sections.map(([kind, items]) => `<div class="content"><h3 class="content_ttl"><span class="content_ttl_txt">${kind}</span></h3><div class="content_inner"><ul class="content_inner_list">${items.map(t => `<li class="content_inner_txt"><p class="content_inner_lead">・${t}</p></li>`).join('')}</ul></div></div>`).join('');
 const dcRow = (num, title, at) => `<tr class="ub-content us-post" data-no="${num}"> <td class="gall_num">${num}</td> <td class="gall_subject">🕊공식</td> <td class="gall_tit ub-word"> <a href="/mgallery/board/view/?id=capcommh&no=${num}&search_head=140&page=1" view-msg =""> <em class="icon_img icon_recomimg"></em>${title}</a> <a class="reply_numbox" href="#"><span class="reply_num">[3]</span></a> </td> <td class="gall_date" title="${kst(at)}">10:05</td> </tr>`;
 const dcHtml = rows => `<table><tr class="ub-content "><td class="gall_num">-</td><td class="gall_subject"><b>설문</b></td><td class="gall_tit ub-word"><a href="javascript:;"><b>광고 줄</b></a></td></tr>${rows.map(r => dcRow(...r)).join('')}</table>`;
 const dcView = text => `<div class="gallview"><div class="write_div" style="x"><div>${text}</div></div><div class="btn_recommend_box">추천</div><div id="comment_wrap">댓글: 와일즈 와일즈 와일즈 도배 댓글입니다</div></div>`;
@@ -647,4 +652,44 @@ test('17 디시 패치노트 글에 링크 없이 사진뿐이면 디시 제보�
     assert.deepEqual(d[0].buttons.map(b => b.label), ['🔗 내용 보기']);
     assert.match(d[0].buttons[0].url, /gall.dcinside.com.*no=701/);
     record('디시 패치노트(사진뿐)', '디시 제보로 표기, 버튼(내용 보기)=디시 원글', true);
+});
+
+test('26 공식 사이트 일람에 새 버전이 올라오면 상세 요약을 담은 공식 카드 1개, 뒤늦은 스팀 한국어 공지는 건너뛴다', async () => {
+    const { w } = setup({ init: baseInit() });
+    await run(w, 12);
+    assert.equal(sent.length, 0, '켤 때 일람에 있던 버전은 기억만 한다');
+    const V = 'Ver.1.043.00.00';
+    routes.site = siteHtml([[V, '2026년 11월 11일(수) JST_13:30(UTC_4:30)', ['주요 추가 요소 / 사양 변경', '오류 수정 / 게임 밸런스 조정 외']], ['Ver.1.042.00.03', '2026년 10월 27일(화)', ['오류 수정']]]);
+    routes.siteView = { '1.043.00.00': sitePage('2026년 11월 11일(수)', [['주요 추가 요소 / 사양 변경', ['Nintendo Switch 2 버전과의 크로스 플레이가 지원됩니다.']], ['오류 수정 / 게임 밸런스 조정 외', ['텍스트 오탈자가 수정됩니다.']]]) };
+    await run(w, 5);
+    assert.equal(sent.length, 1, setup.logs.join('\n'));
+    assert.equal(sent[0].src, 'officialsite');
+    assert.deepEqual(sent[0].lines, [
+        '-# 패치노트 · Update Information',
+        '### Ver.1.043.00.00 업데이트',
+        'Nintendo Switch 2 버전과의 크로스 플레이가 지원됩니다. · 텍스트 오탈자가 수정됩니다.',
+        '-# 배포일 2026년 11월 11일(수) · 주요 추가 요소 / 사양 변경 · 오류 수정 / 게임 밸런스 조정 외',
+    ]);
+    assert.equal(sent[0].buttons[0].url, 'https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.043.00.00.html');
+    routes.official = officialHtml([[V, '', ['주요 추가 요소'], ['Steam']], ['Ver.1.042.00.03', '', ['오류 수정'], ['Steam']]]);
+    await run(w, 10);
+    assert.equal(sent.length, 1, '스팀 공지가 같은 버전을 또 올림');
+    assert.equal(edits.length, 0, '공식 사이트 상세를 스팀 내용으로 덮어씀');
+    assert.ok(setup.logs.some(m => m.includes('이미 상세로 갱신한 버전이라 건너뜀')), setup.logs.join('\n'));
+    record('공식 사이트 새 버전', '공식 카드 1개(요약·배포일·종류), 스팀 공지는 건너뜀', true);
+});
+
+test('26b 공식 사이트 상세 페이지를 못 읽어도 일람의 배포일·종류로 올리고, 사진뿐인 디시 제보가 먼저 나갔으면 그 카드를 고친다', async () => {
+    const { w } = setup({ init: baseInit() });
+    await run(w, 12);
+    routes.dcView = { '1301': dcView('<img src="a.jpg">') };
+    routes.dc = dcHtml([[1301, 'Ver.1.043.00.01 패치노트.jpg', clock.t - MIN], [100, '기존 와일즈 글', T0 - 3600e3], [99, '아웃랜더스 기존 글', T0 - 7200e3]]);
+    await run(w, 6);
+    assert.equal(sent.filter(s => s.src === 'dc').length, 1);
+    routes.site = siteHtml([['Ver.1.043.00.01', '2026년 11월 11일(수)', ['오류 수정']], ['Ver.1.042.00.03', '2026년 10월 27일(화)', ['오류 수정']]]);
+    await run(w, 5);
+    assert.equal(sent.length, 1, '새 메시지 없이 먼저 나간 디시 카드를 고쳐야 함');
+    assert.equal(edits.length, 1);
+    assert.deepEqual(edits[0].lines, ['-# 패치노트 · Update Information', '### Ver.1.043.00.01 업데이트', '-# 배포일 2026년 11월 11일(수) · 오류 수정']);
+    record('공식 사이트 상세 실패 + 디시 제보 먼저', '일람 정보로 디시 카드를 공식 카드로 고침', true);
 });
