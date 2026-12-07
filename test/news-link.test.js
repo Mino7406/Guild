@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { Collection } = require('discord.js');
-const { newsLinkKey, pageMetadata } = require('../news/link');
+const { newsLinkKey, pageMetadata, metaCollector } = require('../news/link');
 const { buildPayload, sendCustomNews, setCardText } = require('../news/watcher');
 
 test('기존 수동 소식을 편집하면 출처 줄과 갤러리명만 제거한다', () => {
@@ -34,6 +34,56 @@ test('추적 파라미터와 페이지 앵커가 달라도 같은 소식 링크�
     assert.equal(newsLinkKey('https://store.steampowered.com/news/app/2246340/view/668383840418398783/?l=english&snr=1_2108_9__2107'), steam);
     assert.notEqual(newsLinkKey('https://store.steampowered.com/news/app/2246340/view/668380665149915562'), steam);
     assert.equal(newsLinkKey('https://steamcommunity.com/games/2246340/announcements/detail/668383840418398783'), steam);
+});
+
+test('유튜브 커뮤니티 게시물은 공유 파라미터(si)·주소 모양이 달라도 같은 게시물 링크로 비교한다', () => {
+    const post = 'https://www.youtube.com/post/UgkxDO9a34lAzG5qLNPFvlPhLn_70U1MVuNG';
+    assert.equal(newsLinkKey('https://youtube.com/post/UgkxDO9a34lAzG5qLNPFvlPhLn_70U1MVuNG?si=fbXBLtQh8gt-ECAi'), post);
+    assert.equal(newsLinkKey('https://m.youtube.com/post/UgkxDO9a34lAzG5qLNPFvlPhLn_70U1MVuNG/'), post);
+    assert.equal(newsLinkKey('https://www.youtube.com/channel/UCxxxxxxxxxxxxxxxxxxxxxx/community?lb=UgkxDO9a34lAzG5qLNPFvlPhLn_70U1MVuNG'), post);
+    assert.equal(newsLinkKey('https://www.youtube.com/@CapcomKorea/community?lb=UgkxDO9a34lAzG5qLNPFvlPhLn_70U1MVuNG&si=x'), post);
+    assert.notEqual(newsLinkKey('https://www.youtube.com/post/UgkxOtherPostId0000000000000000000'), post);
+});
+
+// 유튜브 게시물 페이지는 1MB 가까이 되고 제목 태그가 900KB 넘어서, 그것도 첫 </head> 뒤에 나온다
+const feed = (collector, page, size) => {
+    let read = 0;
+    while (read < page.length) {
+        const piece = page.slice(read, read + size);
+        read += piece.length;
+        if (collector.push(piece)) break;
+    }
+    return read;
+};
+
+test('제목 태그가 페이지 한참 뒤에 있어도 조각으로 읽으며 태그만 모으고, 제목·이미지를 찾으면 멈춘다', () => {
+    const url = 'https://www.youtube.com/post/UgkxDO9a34lAzG5qLNPFvlPhLn_70U1MVuNG';
+    const filler = `<script>var a="${'x'.repeat(100_000)}";</script>`;
+    const page = `<html><head>${filler.repeat(8)}</head><body>${filler}<title>캡콤 스토어 서울 - YouTube</title>`
+        + `<meta property="og:title" content="캡콤 스토어 서울 개최 &amp; 굿즈"><meta property="og:image" content="https://yt3.ggpht.com/post.jpg">${filler.repeat(3)}</body></html>`;
+    const collector = metaCollector(url);
+    const read = feed(collector, page, 65_521);   // 태그가 조각 경계에 걸리도록 어중간한 크기
+    assert.ok(read < page.length, '제목·이미지를 찾은 뒤에는 더 읽지 않는다');
+    assert.deepEqual(pageMetadata(collector.html(), url), { title: '캡콤 스토어 서울 개최 & 굿즈', imageUrl: 'https://yt3.ggpht.com/post.jpg' });
+    assert.ok(collector.html().length < 1_000, '페이지 전체를 메모리에 들고 있지 않는다');
+});
+
+test('태그가 어느 위치에서 조각으로 잘려도 제목과 이미지를 읽는다', () => {
+    const page = `<head><script>a<b</script></head><body><title>대체 제목</title><meta property="og:title" content="게시물 제목"><meta content="/i.png" property="og:image"></body>`;
+    for (let cut = 1; cut < page.length; cut++) {
+        const collector = metaCollector('https://example.com/p');
+        collector.push(page.slice(0, cut));
+        collector.push(page.slice(cut));
+        assert.deepEqual(pageMetadata(collector.html(), 'https://example.com/p'), { title: '게시물 제목', imageUrl: 'https://example.com/i.png' }, `cut=${cut}`);
+    }
+});
+
+test('보통 페이지는 예전처럼 </head> 안에 제목이 있으면 거기서 멈추고 본문 태그는 보지 않는다', () => {
+    const page = `<html><head><title>공지</title></head><body><meta property="og:image" content="https://ads.example/x.png">${'y'.repeat(200_000)}</body></html>`;
+    const collector = metaCollector('https://example.com');
+    const read = feed(collector, page, 4_096);
+    assert.ok(read < 10_000, '</head> 에서 멈춘다');
+    assert.deepEqual(pageMetadata(collector.html(), 'https://example.com'), { title: '공지', imageUrl: undefined });
 });
 
 test('공식 업데이트 페이지 주소에서만 버전을 읽는다(다른 주소에 섞여 있으면 무시)', () => {
