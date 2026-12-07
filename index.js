@@ -1,5 +1,5 @@
 require('dotenv').config();
-const { AttachmentBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, Client, GatewayIntentBits, Events, REST, Routes, ActionRowBuilder, ButtonBuilder, ButtonStyle, Collection, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, SectionBuilder, ThumbnailBuilder, MessageFlags, resolveColor, ActivityType, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const { AttachmentBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, Client, GatewayIntentBits, Events, REST, Routes, ActionRowBuilder, ButtonBuilder, ButtonStyle, Collection, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, SectionBuilder, ThumbnailBuilder, MessageFlags, resolveColor, ActivityType, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ApplicationIntegrationType, InteractionContextType } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -36,10 +36,19 @@ warmConnection();
 // /관리는 모든 서버에 등록한다(아래 ClientReady). 테스트 서버 전용 목록은 이제 비어 있고, 시작할 때 이 서버의 서버 전용 목록을
 // 이 내용으로 덮어써서 예전에 등록한 서버 전용 명령어(/소식테스트·/관리 등)를 지운다 — 남겨 두면 전체 /관리와 이중으로 보인다.
 const TEST_GUILD_COMMANDS = [];
+// /관리는 "내 계정에 앱 추가"(사용자 설치)로도 쓸 수 있게 한다. 서버장이 연동 설정에서 /관리를 막아도
+// 사용자 설치 명령어는 서버 권한을 타지 않고, 봇 DM에서도 열린다. 실제 사용자는 ADMIN_ID 로만 거른다.
+const ADMIN_COMMAND = {
+    name: '관리', description: '[관리] 길드봇 소식 기능 일시정지/재개, 소식 삭제, 상태 확인을 합니다.',
+    integration_types: [ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall],
+    contexts: [InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel],
+};
 const GLOBAL_COMMANDS = [
     { name: '몬스터', description: '몬스터 목록을 열고 정보를 확인합니다.' },
-    { name: '관리', description: '[관리] 길드봇 소식 기능 일시정지/재개, 소식 삭제, 상태 확인을 합니다.' },
+    ADMIN_COMMAND,
 ];
+// 개발자 포털에서 사용자 설치를 켜지 않았으면 위 등록이 거부된다 → 서버 설치 전용(예전 방식)으로 다시 등록한다
+const GUILD_ONLY_COMMANDS = GLOBAL_COMMANDS.map(({ integration_types, contexts, ...c }) => c);
 
 // 소식 기능 일시정지 상태 (꺼졌다 켜져도 유지)
 const adminStore = createStore('admin', { newsPaused: false });
@@ -471,8 +480,9 @@ client.once(Events.ClientReady, async c => {
     console.log(`✅ 봇 로그인 완료: ${c.user.tag}`);
     const rest = new REST({ version: '10' }).setToken(token);
     try {
-        await rest.put(Routes.applicationCommands(c.user.id), {
-            body: GLOBAL_COMMANDS
+        await rest.put(Routes.applicationCommands(c.user.id), { body: GLOBAL_COMMANDS }).catch(async e => {
+            console.error('[명령어 등록] 사용자 설치용 /관리 등록 실패 — 개발자 포털 Installation 에서 User Install 을 켜야 합니다. 서버 설치 전용으로 다시 등록합니다:', e.code || '', e.message);
+            await rest.put(Routes.applicationCommands(c.user.id), { body: GUILD_ONLY_COMMANDS });
         });
         // 테스트 서버 전용 목록을 비워 옛 서버 전용 명령어를 지운다
         await rest.put(Routes.applicationGuildCommands(c.user.id, NEWS_TEST_GUILD_ID), { body: TEST_GUILD_COMMANDS })
@@ -722,7 +732,8 @@ async function buildDeleteList() {
 
 async function handleAdminInteraction(interaction) {
     // 관리 요청이 봇에 닿았는지·허용됐는지 기록(권한 문제를 추적하기 위해)
-    console.log(`[관리] ${interaction.isChatInputCommand() ? '/관리' : interaction.customId} — ${interaction.user.tag}(${interaction.user.id}) 서버 ${interaction.guildId ?? 'DM'} → ${canUseAdmin(interaction) ? '허용' : '거부'}`);
+    const via = Object.keys(interaction.authorizingIntegrationOwners ?? {}).map(k => (k === '1' ? '사용자' : '서버')).join('+') || '?';
+    console.log(`[관리] ${interaction.isChatInputCommand() ? '/관리' : interaction.customId} — ${interaction.user.tag}(${interaction.user.id}) 서버 ${interaction.guildId ?? 'DM'} (설치: ${via}) → ${canUseAdmin(interaction) ? '허용' : '거부'}`);
     if (!canUseAdmin(interaction)) return interaction.reply(adminNotice('관리자만 쓸 수 있습니다.'));
     if (interaction.isChatInputCommand()) return interaction.reply(buildAdminPanel(interaction.guildId));
     // 소식 추가: 자동 감지가 놓친 소식을 관리자가 직접 쓴다. 입력 창에서 제출하면 바로 소식 채널에 올라간다(잘못 올리면 소식 삭제로 지운다).
