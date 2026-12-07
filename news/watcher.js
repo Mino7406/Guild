@@ -253,8 +253,8 @@ function dayText(at) {
 
 // 출처별 봇 전용(애플리케이션) 이모지 — deploy/register-emojis.js 가 등록한 이름. 카드 오른쪽 아이콘(썸네일)에 쓴다.
 const EMOJI_NAMES = { official: 'news_wilds', dc: 'news_dcinside', youtube: 'news_youtube', reframework: 'news_github' };
-// 오른쪽 아이콘을 붙이는 출처: 와일즈 공식·깃허브만. 디시는 원글 사진, 유튜브는 영상 썸네일이 카드 안에 크게 들어가서 붙이지 않는다.
-const THUMB_SOURCES = new Set(['official', 'reframework']);
+// 오른쪽 아이콘을 붙이는 출처: 와일즈 공식·깃허브·유튜브. 디시는 원글 사진이 카드 안에 크게 들어가서 붙이지 않는다.
+const THUMB_SOURCES = new Set(['official', 'reframework', 'youtube']);
 const emojiThumb = id => `https://cdn.discordapp.com/emojis/${id}.png?size=128`;
 const BUTTON_LABEL = '🔗 내용 보기';
 // 아이콘이 붙는 섹션에는 글 칸을 3개까지만 넣을 수 있다(디스코드 규칙). 넘치는 칸(소식 날짜·메모 줄)은 섹션 아래에 따로 둔다.
@@ -301,7 +301,7 @@ function buildPayload(source, entry, verdict, emojiIds = {}) {
         container.addSectionComponents(new SectionBuilder().addTextDisplayComponents(...lines.slice(0, SECTION_MAX_TEXTS)).setThumbnailAccessory(thumb));
         if (lines.length > SECTION_MAX_TEXTS) container.addTextDisplayComponents(...lines.slice(SECTION_MAX_TEXTS));
     } else {
-        container.addTextDisplayComponents(...lines);   // 디시·유튜브·관리자 소식은 오른쪽 아이콘 없이 글만. 출처는 맨 윗줄 '종류 · 출처'로 보인다
+        container.addTextDisplayComponents(...lines);   // 디시·관리자 소식은 오른쪽 아이콘 없이 글만. 출처는 맨 윗줄 '종류 · 출처'로 보인다
     }
     // 유튜브 영상: 영상 썸네일을 카드 안에 크게 보여 준다(디스코드 영상 임베드는 카드에서 쓸 수 없다)
     const videoId = verdict.videoCard ? /[?&]v=([\w-]{11})/.exec(entry.url)?.[1] : null;
@@ -325,7 +325,7 @@ function buildPayload(source, entry, verdict, emojiIds = {}) {
     return { components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 
-// 이미 올라간 카드를 지금 모양으로 바꾼다: 와일즈 공식·깃허브 카드는 오른쪽 아이콘을 붙이고(emojiIds 가 있을 때), 그 밖의 카드는 아이콘 섹션을 글만으로 푼다.
+// 이미 올라간 카드를 지금 모양으로 바꾼다: 와일즈 공식·깃허브·유튜브 카드는 오른쪽 아이콘을 붙이고(emojiIds 가 있을 때), 그 밖의 카드는 아이콘 섹션을 글만으로 푼다.
 // 띠 색도 출처별 색으로 맞춘다. components JSON 을 받아 새 JSON 을 돌려주고, 바꿀 게 없으면 null. 사진은 첨부파일이 그대로 남으므로 attachment:// 로 다시 가리킨다.
 function modernizeCardJson(json, emojiIds = {}) {
     const top = Array.isArray(json) ? json : [];
@@ -722,19 +722,57 @@ async function upgradeOfficialCard(json, emojiIds = {}, get = fetchOfficial) {
     else if (media) verdict.imageUrl = media;
     return buildPayload(OFFICIAL_SITE, { url: fields.url, title: verdict.title, at: null }, verdict, emojiIds).components.map(x => x.toJSON());
 }
-// 켤 때 한 번: 소식 채널 최근 카드 중 공식 업데이트 링크만 있는 예전 카드를 공식 카드로 고친다(이미 공식 모양인 카드는 건드리지 않는다).
-async function upgradeOfficialCards(client, emojiIds) {
+// 관리자가 넣은 유튜브 링크(영상·게시물)는 자동 감지한 유튜브 카드와 같은 모양으로 올린다:
+// 맨 윗줄 '새 영상|새 소식 · <채널> 유튜브', 빨간 띠, 오른쪽 유튜브 아이콘. 영상은 큰 영상 썸네일, 게시물은 게시물 사진.
+const YOUTUBE_KINDS = { video: { id: 'video', label: '새 영상' }, post: { id: 'post', label: '새 소식' } };
+const youtubeSource = channel => ({ id: 'youtube', label: channel ? `${channel} 유튜브` : '유튜브' });
+const YOUTUBE_HEAD_RE = /^-# .+ · .*유튜브$/;   // 이미 유튜브 카드 모양인 맨 윗줄
+const YOUTUBE_IMAGE_RE = /^https:\/\/(?:yt3\.ggpht\.com|yt3\.googleusercontent\.com|i\d?\.ytimg\.com)\//;   // 링크에서 자동으로 가져온 사진
+
+// 유튜브 링크를 관리자 소식 모양(맨 윗줄 없이 제목부터)으로 올렸던 카드를 유튜브 카드 모양으로 다시 만든다. 채널 이름은 링크에서 다시 읽는다.
+// 관리자가 쓴 제목·내용·사진은 그대로 두고, 링크에서 가져온 사진은 바꾼다(게시물: 원본 비율 사진, 영상: 영상 카드의 큰 썸네일).
+// at: 카드를 올린 시각(날짜 줄). 바꿀 게 없거나 채널 이름을 못 읽으면 null(다음 기회에 다시).
+async function upgradeYoutubeCard(json, emojiIds = {}, { at = null, resolve = resolveNewsLink } = {}) {
+    const c = Array.isArray(json) ? json[0] : null;
+    if (c?.type !== 17) return null;
+    const fields = getCardFields(json);
+    const key = newsLinkKey(fields?.url ?? '');
+    const kind = key?.startsWith('https://www.youtube.com/watch?v=') ? 'video' : key?.startsWith('https://www.youtube.com/post/') ? 'post' : null;
+    if (!kind) return null;
+    const { flat } = unwrapSection(c.components);
+    const head = flat[0]?.type === 10 ? flat[0].content ?? '' : '';
+    if (YOUTUBE_HEAD_RE.test(head)) return null;
+    const meta = await resolve(key).catch(() => null);
+    if (!meta?.channel) return null;
+    const verdict = { kind: YOUTUBE_KINDS[kind], videoCard: kind === 'video', url: key };
+    if (fields.body) Object.assign(verdict, { detail: fields.body, detailMax: 1500 });
+    const media = flat.find(x => x?.type === 12)?.items?.[0]?.media?.url;
+    const own = /^https:\/\/(?:cdn|media)\.discordapp\.(?:com|net)\/attachments\/\d+\/\d+\/([^?#/]+)/.exec(media ?? '');
+    if (own) verdict.imageName = decodeURIComponent(own[1]);   // 봇이 첨부한 사진은 첨부파일을 그대로 가리킨다
+    else if (media && !YOUTUBE_IMAGE_RE.test(media)) verdict.imageUrl = media;
+    else if (kind === 'post' && meta.imageUrl) verdict.imageUrl = meta.imageUrl;
+    const title = fields.title || meta.title || '';
+    return buildPayload(youtubeSource(meta.channel), { url: key, title, at }, verdict, emojiIds).components.map(x => x.toJSON());
+}
+
+// 켤 때 한 번: 소식 채널 최근 카드 중 링크만 넣어 올린 예전 공식·유튜브 카드를 공식·유튜브 카드로 고치고,
+// 오른쪽 아이콘이 없는 유튜브 카드에는 아이콘을 붙인다(이미 지금 모양인 카드는 건드리지 않는다).
+async function upgradeLinkCards(client, emojiIds) {
     const channel = await client.channels.fetch(NEWS_CHANNEL_ID);
     if (!channel?.isTextBased()) return 0;
     const messages = await channel.messages.fetch({ limit: 50 });
     let fixed = 0;
     for (const m of messages.values()) {
         if (m.author.id !== client.user.id) continue;
-        const next = await upgradeOfficialCard(m.components.map(x => (x.toJSON ? x.toJSON() : x)), emojiIds);
+        const json = m.components.map(x => (x.toJSON ? x.toJSON() : x));
+        const upgraded = await upgradeOfficialCard(json, emojiIds) ?? await upgradeYoutubeCard(json, emojiIds, { at: m.createdTimestamp });
+        const base = upgraded ?? json;
+        const { flat } = unwrapSection(base[0]?.components);
+        const next = (YOUTUBE_HEAD_RE.test(flat[0]?.content ?? '') ? modernizeCardJson(base, emojiIds) : null) ?? upgraded;
         if (!next) continue;
         await m.edit({ components: next, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
         fixed++;
-        console.log(`[소식] 공식 링크 카드를 공식 카드로 고침 — ${m.id}`);
+        console.log(`[소식] 링크 카드를 지금 모양으로 고침 — ${m.id}`);
     }
     return fixed;
 }
@@ -778,14 +816,20 @@ async function postCustomNews(client, fields) {
     const official = officialVersion ? officialUpdateVerdict(officialVersion, url, { page: await readOfficialPage(officialVersion) }) : null;
     const title = String(fields.title ?? '').trim() || official?.title || metadata.title;
     if (!title) throw new Error(key ? '링크에서 제목을 가져오지 못했어요. 같은 링크와 제목을 입력해서 다시 제출해 주세요.' : '링크나 제목을 입력해 주세요.');
+    const youtube = official ? null : metadata.youtube;   // 'video' | 'post' — 유튜브 링크는 자동 감지한 유튜브 카드와 같은 모양으로
+    const ytSource = youtube ? youtubeSource(metadata.channel) : null;
     const manualImage = fields.imageUrl?.trim();
-    const imageUrl = manualImage ? httpUrl(manualImage) : official ? undefined : metadata.imageUrl;
+    // 영상은 카드 안에 큰 영상 썸네일이 들어가서 링크의 작은 썸네일은 쓰지 않는다
+    const imageUrl = manualImage ? httpUrl(manualImage) : official || youtube === 'video' ? undefined : metadata.imageUrl;
     if (manualImage && !imageUrl) throw new Error('이미지 주소는 http:// 또는 https:// 로 시작하는 주소여야 해요.');
-    const label = official ? OFFICIAL_LABEL : String(fields.label ?? '').trim().slice(0, 20) || metadata.label || '관리자 소식';
+    const typedLabel = String(fields.label ?? '').trim().slice(0, 20);
+    const label = official ? OFFICIAL_LABEL : ytSource ? ytSource.label : typedLabel || metadata.label || '관리자 소식';
     const body = String(fields.body ?? '').trim() || undefined;
     const verdict = official
         ? { ...official, title, ...(body ? { detail: body, detailMax: 1500 } : {}) }
-        : { kind: { id: 'custom', label }, detail: body, detailMax: 1500, url: url ?? undefined };
+        : youtube
+            ? { kind: { ...YOUTUBE_KINDS[youtube], ...(typedLabel ? { label: typedLabel } : {}) }, videoCard: youtube === 'video', detail: body, detailMax: 1500, url }
+            : { kind: { id: 'custom', label }, detail: body, detailMax: 1500, url: url ?? undefined };
     let files;
     if (imageUrl) {
         // 디시 사진은 직접 불러오기가 막혀 있어 봇이 내려받아 첨부하고, 그 밖의 주소는 그대로 쓴다
@@ -795,8 +839,8 @@ async function postCustomNews(client, fields) {
             verdict.imageName = img.name;
         } else verdict.imageUrl = imageUrl;
     }
-    const payload = official
-        ? buildPayload(OFFICIAL_SITE, { url, title, at: Date.now() }, verdict, await fetchEmojiIds(client))
+    const payload = official || ytSource
+        ? buildPayload(official ? OFFICIAL_SITE : ytSource, { url, title, at: Date.now() }, verdict, await fetchEmojiIds(client))
         : buildPayload({ id: 'custom', label: '길드봇' }, { url: url ?? '', title, at: Date.now() }, verdict, {});
     if (files) payload.files = files;
     const message = await channel.send(payload);
@@ -824,8 +868,8 @@ function startNewsWatcher(client, store, isPaused = () => false) {
         }
     };
     refreshEmojis()
-        .then(() => upgradeOfficialCards(client, emojiIds))
-        .catch(err => console.error('[소식] 공식 링크 카드 고치기 실패:', err.message));
+        .then(() => upgradeLinkCards(client, emojiIds))
+        .catch(err => console.error('[소식] 링크 카드 고치기 실패:', err.message));
     const send = async (source, entry, verdict) => {
         if (Object.keys(emojiIds).length < Object.keys(EMOJI_NAMES).length && Date.now() - emojiTriedAt > 10 * 60_000) await refreshEmojis();
         const channel = await client.channels.fetch(NEWS_CHANNEL_ID);
@@ -1008,5 +1052,5 @@ async function previewSamples({ sources, post, edit, emojiIds = {}, wait = ms =>
 module.exports = {
     startNewsWatcher, getNewsStatus, getNewsPosts, forgetNewsPost, sendCustomNews, createWatcher, buildSources, buildPayload, modernizeCardJson, backfillCardImage, cardPostUrl, setCardImage, getCardFields, setCardText, fetchPostImages, downloadImage, blockImageAuthor, NEWS_CHANNEL_ID, EMOJI_NAMES, EmptyListError,
     collectRecent, previewRecent, previewSamples, buildSamples, fetchEmojiIds, NEWS_TEST_GUILD_ID, NEWS_TEST_CHANNEL_ID,
-    officialUpdateVerdict, upgradeOfficialCard,
+    officialUpdateVerdict, upgradeOfficialCard, upgradeYoutubeCard,
 };

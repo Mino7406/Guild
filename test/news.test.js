@@ -209,14 +209,14 @@ test('모든 카드의 버튼은 하나이고 이름은 "내용 보기"로 통�
     assert.deepEqual(b.map(x => [x.label, x.url]), [['🔗 내용 보기', 'https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.042.00.05.html']]);
 });
 
-test('출처 카드: 와일즈 공식·깃허브만 오른쪽 아이콘, 디시·유튜브는 글만. 맨 윗줄에 출처 표기', () => {
+test('출처 카드: 와일즈 공식·깃허브·유튜브는 오른쪽 아이콘, 디시는 글만. 맨 윗줄에 출처 표기', () => {
     const sources = Object.fromEntries(buildSources({ YOUTUBE_API_KEY: 'k' }).map(s => [s.id, s]));
     assert.deepEqual(EMOJI_NAMES, { official: 'news_wilds', dc: 'news_dcinside', youtube: 'news_youtube', reframework: 'news_github' });
     for (const name of Object.values(EMOJI_NAMES)) assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'emojis', `${name}.png`)), name);
     const ids = { official: '111', dc: '222', youtube: '333', reframework: '444' };
     const entry = { title: '제목', url: 'https://example.com/x', at: 1, kinds: [], platforms: [], summary: '' };
     const headOf = json => (json.components[0].type === 9 ? json.components[0].components[0] : json.components[0]).content;
-    for (const id of ['official', 'reframework']) {
+    for (const id of ['official', 'reframework', 'youtube']) {
         const json = buildPayload(sources[id], entry, { include: true, kind: { label: '패치노트' } }, ids).components[0].toJSON();
         assert.equal(json.components[0].type, 9, `${id}: 아이콘 섹션 없음`);
         assert.equal(json.components[0].accessory.media.url, `https://cdn.discordapp.com/emojis/${ids[id]}.png?size=128`);
@@ -225,9 +225,9 @@ test('출처 카드: 와일즈 공식·깃허브만 오른쪽 아이콘, 디시�
         const plain = buildPayload(sources[id], entry, { include: true, kind: { label: '패치노트' } }, {}).components[0].toJSON();
         assert.ok(plain.components.every(c => !c.accessory), `${id}: 이모지 없는데 아이콘이 붙음`);
     }
-    for (const id of ['dc', 'dcbest', 'youtube']) {
+    for (const id of ['dc', 'dcbest']) {
         // 이모지가 등록돼 있어도, 썸네일 값이 있어도 오른쪽 아이콘(썸네일)은 붙지 않는다
-        const v = { include: true, kind: { label: '패치노트' }, thumb: 'https://x/share.png', ...(id === 'youtube' ? { videoCard: true } : {}) };
+        const v = { include: true, kind: { label: '패치노트' }, thumb: 'https://x/share.png' };
         const json = buildPayload(sources[id], entry, v, ids).components[0].toJSON();
         assert.ok(!/emojis\/|share\.png/.test(JSON.stringify(json)), `${id}: 아이콘이 남아 있음`);
         assert.ok(json.components.every(c => !c.accessory), `${id}: 썸네일 섹션이 남아 있음`);
@@ -241,9 +241,10 @@ test('출처 카드: 와일즈 공식·깃허브만 오른쪽 아이콘, 디시�
     const fan = buildPayload(sources.dc, entry, { include: true, kind: { label: '패치노트' }, sourceLabel: 'Update Information', emojiSource: 'official' }, ids).components[0].toJSON();
     assert.equal(headOf(fan), '-# 패치노트 · Update Information');
     assert.match(fan.components[0].accessory.media.url, /emojis\/111\.png/);
-    // 유튜브 카드: 영상 썸네일(큰 이미지)이 들어간다
-    const yt = buildPayload(sources.youtube, { ...entry, url: 'https://www.youtube.com/watch?v=ll0G8-nbT7o' }, { include: true, kind: { label: 'k' }, videoCard: true }, {});
-    assert.match(JSON.stringify(yt.components[0].toJSON()), /i\.ytimg\.com\/vi\/ll0G8-nbT7o\/maxresdefault\.jpg/);
+    // 유튜브 카드: 오른쪽 유튜브 아이콘과 함께 영상 썸네일(큰 이미지)이 들어간다
+    const yt = buildPayload(sources.youtube, { ...entry, url: 'https://www.youtube.com/watch?v=ll0G8-nbT7o' }, { include: true, kind: { label: 'k' }, videoCard: true }, ids).components[0].toJSON();
+    assert.match(JSON.stringify(yt), /i\.ytimg\.com\/vi\/ll0G8-nbT7o\/maxresdefault\.jpg/);
+    assert.match(yt.components[0].accessory.media.url, /emojis\/333\.png/);
 });
 
 test('스팀 한국어 공지 파싱·분류: 한글 패치·점검만 올리고, 영문만 있으면 한글판을 기다린다', () => {
@@ -416,14 +417,15 @@ test('카드 최신화: 디시 카드의 오른쪽 썸네일 섹션은 글만 �
     assert.equal(modernizeCardJson(fixed, ids), null);
 });
 
-test('카드 최신화: 와일즈 공식·깃허브 카드는 오른쪽 아이콘을 다시 붙이고, 이미 붙어 있으면 건드리지 않는다', () => {
+test('카드 최신화: 와일즈 공식·깃허브·유튜브 카드는 오른쪽 아이콘을 다시 붙이고, 이미 붙어 있으면 건드리지 않는다', () => {
     const { modernizeCardJson } = require('../news/watcher');
-    const ids = { official: '111', reframework: '444' };
-    const card = label => [{ type: 17, accent_color: label === 'Update Information' ? 0xd9822b : 0x24292f, components: [
+    const ids = { official: '111', reframework: '444', youtube: '333' };
+    const colors = { 'Update Information': 0xd9822b, 'REFramework (GitHub)': 0x24292f, '캡콤아시아 유튜브': 0xff0000 };
+    const card = label => [{ type: 17, accent_color: colors[label], components: [
         { type: 10, content: `-# 패치노트 · ${label}` }, { type: 10, content: '### 제목' }, { type: 10, content: '요약' }, { type: 10, content: '-# 배포일' },
         { type: 1, components: [{ type: 2, style: 5, label: '🔗 내용 보기', url: 'https://x' }] },
     ] }];
-    for (const [label, id] of [['Update Information', '111'], ['REFramework (GitHub)', '444']]) {
+    for (const [label, id] of [['Update Information', '111'], ['REFramework (GitHub)', '444'], ['캡콤아시아 유튜브', '333']]) {
         const fixed = modernizeCardJson(card(label), ids);
         assert.deepEqual(fixed[0].components.map(c => c.type), [9, 10, 1], label);
         assert.equal(fixed[0].components[0].components.length, 3);

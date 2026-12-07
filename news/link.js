@@ -119,31 +119,41 @@ async function readJson(url) {
 
 const PAGE_TAG_RE = /<meta\b(?:"[^"]*"|'[^']*'|[^'">])*>|<title\b[^>]*>[^<]*<\/title\s*>/gi;
 const TAG_OVERLAP = 16_000;   // 조각 경계에 걸친 태그를 놓치지 않도록 앞 조각 끝을 이만큼 겹쳐 본다
+// 유튜브 게시물의 채널 이름: 메타 태그에는 없고 페이지 데이터(ytInitialData)의 authorText 에 있다(JSON 문자열)
+const YT_AUTHOR_RE = /"authorText":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/;
+const jsonText = s => { try { return JSON.parse(`"${s}"`); } catch { return s; } };
 
 // 페이지 조각을 받으며 <title>·<meta> 태그만 모은다(페이지 전체를 메모리에 두지 않는다).
 // 보통 페이지는 </head> 안에 제목이 있으면 거기서 멈추고, 유튜브 게시물처럼 첫 </head> 까지 제목이 없으면
-// 제목과 이미지를 찾을 때까지 계속 읽는다.
+// 제목과 이미지(유튜브 게시물은 채널 이름까지)를 찾을 때까지 계속 읽는다.
 function metaCollector(url) {
     const tags = new Set();
+    const wantAuthor = Boolean(youtubePostId(new URL(url)));
+    let author;
     let tail = '';
     let headSeen = false;
     const html = () => [...tags].join('\n');
     const collect = text => { for (const [tag] of text.matchAll(PAGE_TAG_RE)) tags.add(tag); };
     return {
         html,
+        author: () => author,
         push(text) {   // 더 읽지 않아도 되면 true
             const window = tail + text;
             tail = window.slice(-TAG_OVERLAP);
+            if (wantAuthor && author === undefined) {
+                const m = YT_AUTHOR_RE.exec(window);
+                if (m) author = jsonText(m[1]);
+            }
             const end = headSeen ? -1 : window.search(/<\/head\s*>/i);
             if (end < 0) collect(window);
             else {
                 headSeen = true;
                 collect(window.slice(0, end));
-                if (pageMetadata(html(), url).title) return true;
+                if (!wantAuthor && pageMetadata(html(), url).title) return true;
                 collect(window.slice(end));
             }
             const { title, imageUrl } = pageMetadata(html(), url);
-            return Boolean(title && imageUrl);
+            return Boolean(title && imageUrl && (!wantAuthor || author));
         },
     };
 }
@@ -151,7 +161,8 @@ function metaCollector(url) {
 async function readMetadata(url) {
     const collector = metaCollector(url);
     const finalUrl = await readPage(url, 2_000_000, text => collector.push(text));
-    return pageMetadata(collector.html(), finalUrl);
+    const channel = collector.author();
+    return { ...pageMetadata(collector.html(), finalUrl), ...(channel ? { channel } : {}) };
 }
 
 function stripGallerySuffix(title) {
@@ -201,14 +212,15 @@ async function resolveNewsLink(value) {
             const endpoint = new URL('https://www.youtube.com/oembed');
             endpoint.search = new URLSearchParams({ url: link, format: 'json' });
             const result = await readJson(endpoint);
-            metadata = { title: result.title, imageUrl: webUrl(result.thumbnail_url)?.href };
+            metadata = { title: result.title, imageUrl: webUrl(result.thumbnail_url)?.href, ...(result.author_name ? { channel: String(result.author_name) } : {}) };
         } else if (!ver) {   // 공식 업데이트 페이지는 og 제목이 모든 버전에 같은 'Update Information…'이라 읽지 않는다(카드 내용은 watcher 가 공식 페이지에서 따로 읽는다)
             metadata = await readMetadata(post ? new URL(link) : url);
         }
     } catch { /* 제목은 관리자 입력으로 보완할 수 있다. */ }
     // 공식 업데이트 페이지는 주소의 버전으로 제목을 만든다(관리자가 제목을 쓰면 그게 우선).
     if (ver && !metadata.title) metadata.title = `Ver.${ver} 업데이트`;
-    return { ...metadata, url: link, label };
+    // youtube: 'video' | 'post' — 자동 감지한 유튜브 카드와 같은 모양으로 올리는 데 쓴다(channel: 채널 이름, 못 읽으면 없음)
+    return { ...metadata, url: link, label, ...(id ? { youtube: 'video' } : post ? { youtube: 'post' } : {}) };
 }
 
 module.exports = { newsLinkKey, pageMetadata, metaCollector, resolveNewsLink, stripGallerySuffix };

@@ -70,12 +70,15 @@ const feed = (collector, page, size) => {
 test('제목 태그가 페이지 한참 뒤에 있어도 조각으로 읽으며 태그만 모으고, 제목·이미지를 찾으면 멈춘다', () => {
     const url = 'https://www.youtube.com/post/UgkxDO9a34lAzG5qLNPFvlPhLn_70U1MVuNG';
     const filler = `<script>var a="${'x'.repeat(100_000)}";</script>`;
+    // 채널 이름은 메타 태그에 없고, og 태그보다 10KB쯤 뒤의 페이지 데이터(authorText)에 있다
     const page = `<html><head>${filler.repeat(8)}</head><body>${filler}<title>캡콤 스토어 서울 - YouTube</title>`
-        + `<meta property="og:title" content="캡콤 스토어 서울 개최 &amp; 굿즈"><meta property="og:image" content="https://yt3.ggpht.com/post.jpg">${filler.repeat(3)}</body></html>`;
+        + `<meta property="og:title" content="캡콤 스토어 서울 개최 &amp; 굿즈"><meta property="og:image" content="https://yt3.ggpht.com/post.jpg">`
+        + `<script>var ytInitialData = {"x":"${'z'.repeat(10_000)}","authorText":{"runs":[{"text":"캡콤\\u0026아시아","navigationEndpoint":{}}]}};</script>${filler.repeat(3)}</body></html>`;
     const collector = metaCollector(url);
     const read = feed(collector, page, 65_521);   // 태그가 조각 경계에 걸리도록 어중간한 크기
-    assert.ok(read < page.length, '제목·이미지를 찾은 뒤에는 더 읽지 않는다');
+    assert.ok(read < page.length, '제목·이미지·채널 이름을 찾은 뒤에는 더 읽지 않는다');
     assert.deepEqual(pageMetadata(collector.html(), url), { title: '캡콤 스토어 서울 개최 & 굿즈', imageUrl: 'https://yt3.ggpht.com/post.jpg' });
+    assert.equal(collector.author(), '캡콤&아시아');
     assert.ok(collector.html().length < 1_000, '페이지 전체를 메모리에 들고 있지 않는다');
 });
 
@@ -116,6 +119,40 @@ test('기존 카드의 유튜브 링크와 중복되면 새 메시지를 전송�
     };
     const client = { user: { id: 'bot' }, channels: { fetch: async () => channel } };
     assert.deepEqual(await sendCustomNews(client, { url: 'https://youtu.be/abcdefghijk' }), { message, duplicate: true });
+});
+
+test('관리자 소식 모양으로 올라간 유튜브 게시물·영상 카드는 자동 유튜브 카드 모양으로 고치고, 이미 고친 카드는 건드리지 않는다', async () => {
+    const { upgradeYoutubeCard } = require('../news/watcher');
+    const POST = 'https://www.youtube.com/post/UgkxDO9a34lAzG5qLNPFvlPhLn_70U1MVuNG';
+    const at = Date.UTC(2026, 11, 7, 4, 31);   // 12월 7일(한국 시간)
+    const cropped = 'https://yt3.ggpht.com/abc=s1380-c-fcrop64=1,26ca0000d935ffff-nd-v1';
+    const old = buildPayload({ id: 'custom', label: '길드봇' }, { url: `${POST}?si=x`, title: '🎮 서울에서 만나는 캡콤 공식 굿즈!', at },
+        { kind: { id: 'custom', label: '유튜브' }, detailMax: 1500, url: `${POST}?si=x`, imageUrl: cropped }, {}).components.map(c => c.toJSON());
+    const asked = [];
+    const resolve = async url => { asked.push(url); return { youtube: 'post', channel: '캡콤아시아', title: '다른 제목', imageUrl: 'https://yt3.ggpht.com/abc=s1600', url: POST }; };
+    const next = await upgradeYoutubeCard(old, { youtube: '333' }, { at, resolve });
+    assert.deepEqual(asked, [POST]);
+    assert.deepEqual(texts(next), ['-# 새 소식 · 캡콤아시아 유튜브', '### 🎮 서울에서 만나는 캡콤 공식 굿즈!', '-# 12월 7일']);
+    assert.equal(next[0].accent_color, 0xff0000);
+    assert.match(next[0].components[0].accessory.media.url, /emojis\/333\.png/);   // 오른쪽 유튜브 아이콘
+    const gallery = next[0].components.find(x => x.type === 12);
+    assert.equal(gallery.items[0].media.url, 'https://yt3.ggpht.com/abc=s1600', '잘린 미리보기 사진은 원본 비율 사진으로');
+    assert.equal(buttonUrl(next), POST);
+    assert.equal(await upgradeYoutubeCard(next, { youtube: '333' }, { at, resolve }), null, '이미 유튜브 카드면 그대로');
+    assert.equal(asked.length, 1, '이미 유튜브 카드면 링크도 읽지 않는다');
+    // 채널 이름을 못 읽으면(링크 읽기 실패) 고치지 않고 다음 기회에 다시
+    assert.equal(await upgradeYoutubeCard(old, {}, { at, resolve: async () => ({ youtube: 'post', url: POST }) }), null);
+    // 관리자 소식 모양 영상 카드: 작은 영상 썸네일 사진 대신 영상 카드의 큰 썸네일
+    const VIDEO = 'https://www.youtube.com/watch?v=rVIKWBd_280';
+    const oldVideo = buildPayload({ id: 'custom', label: '길드봇' }, { url: VIDEO, title: '무기 소개 영상', at },
+        { kind: { id: 'custom', label: '유튜브' }, detail: '건랜스', detailMax: 1500, url: VIDEO, imageUrl: 'https://i.ytimg.com/vi/rVIKWBd_280/hqdefault.jpg' }, {}).components.map(c => c.toJSON());
+    const video = await upgradeYoutubeCard(oldVideo, {}, { at, resolve: async () => ({ youtube: 'video', channel: '캡콤아시아', url: VIDEO }) });
+    assert.deepEqual(texts(video), ['-# 새 영상 · 캡콤아시아 유튜브', '### 무기 소개 영상', '건랜스', '-# 12월 7일']);
+    const media = video[0].components.filter(x => x.type === 12).map(x => x.items[0].media.url);
+    assert.deepEqual(media, ['https://i.ytimg.com/vi/rVIKWBd_280/maxresdefault.jpg']);
+    // 유튜브가 아닌 카드는 대상이 아니다
+    const other = buildPayload({ id: 'custom', label: '길드봇' }, { url: 'https://example.com/news', title: '소식', at }, { kind: { id: 'custom', label: '웹 소식' }, url: 'https://example.com/news' }, {}).components.map(c => c.toJSON());
+    assert.equal(await upgradeYoutubeCard(other, {}, { at, resolve }), null);
 });
 
 // 공식 업데이트 상세 페이지(실제 페이지 구조를 줄인 것)
