@@ -109,10 +109,13 @@ test('GitHub 릴리즈 파싱: 초안 제외, 본문 요약', () => {
     const json = JSON.stringify([
         { id: 11, name: 'Nightly 01234', tag_name: 'nightly-01234', html_url: 'https://github.com/praydog/REFramework-nightly/releases/tag/nightly-01234', published_at: '2026-11-11T01:00:00Z', prerelease: true, draft: false, body: '## Changes\n- Fix **crash** on [Wilds](https://x.y)\n- Update https://foo.bar offsets' },
         { id: 12, name: 'draft', tag_name: 'd', html_url: 'https://github.com/x', draft: true },
+        { id: 13, name: 'REF Nightly 01466 (898a2848404dd38e103099e07f9bd23300672d5d)', tag_name: 'nightly-01466-898a2848404dd38e103099e07f9bd23300672d5d', html_url: 'https://github.com/praydog/REFramework-nightly/releases/tag/nightly-01466', published_at: '2026-12-03T01:00:00Z', prerelease: true, draft: false, body: '' },
     ]);
     const r = p.parseGithubReleases(json);
-    assert.equal(r.length, 1);
+    assert.equal(r.length, 2);
     assert.equal(r[0].key, 'gh-11');
+    assert.equal(r[0].title, 'Nightly 01234');
+    assert.equal(r[1].title, 'REF Nightly 01466');
     assert.equal(r[0].prerelease, true);
     assert.equal(r[0].summary, 'Changes · Fix crash on Wilds · Update offsets');
     assert.deepEqual(p.parseGithubReleases('not json'), []);

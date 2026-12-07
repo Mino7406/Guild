@@ -354,7 +354,8 @@ function parseGithubReleases(jsonText) {
     const out = [];
     for (const r of list) {
         if (!r || r.id == null || r.draft || typeof r.html_url !== 'string') continue;
-        const title = String(r.name || r.tag_name || '').trim();
+        // 'REF Nightly 01466 (898a2848…)'처럼 끝에 붙는 커밋 해시는 뺀다
+        const title = String(r.name || r.tag_name || '').replace(/\s*\(\s*[0-9a-f]{7,40}\s*\)\s*$/i, '').trim();
         if (!title) continue;
         const at = Date.parse(r.published_at ?? r.created_at ?? '');
         out.push({
