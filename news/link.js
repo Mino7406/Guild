@@ -172,7 +172,18 @@ function pageMetadata(html, url) {
     if (/(^|\.)dcinside\.com$/i.test(new URL(url).hostname)) {
         cleanTitle = stripGallerySuffix(cleanTitle);
     }
-    return { title: cleanTitle, imageUrl: image ? webUrl(image, url)?.href : undefined };
+    let imageUrl = image ? webUrl(image, url) : null;
+    if (imageUrl && youtubePostId(new URL(url))) imageUrl = uncroppedYoutubeImage(imageUrl);
+    return { title: cleanTitle, imageUrl: imageUrl?.href };
+}
+
+// 유튜브 게시물의 og:image 는 정사각형으로 잘린 미리보기(=s1380-c-fcrop64=…)라, 주소 끝 크기 설정을 바꿔 원본 비율로 받는다
+function uncroppedYoutubeImage(url) {
+    if (!/^yt3\.(?:ggpht|googleusercontent)\.com$/.test(url.hostname) || !url.pathname.includes('=')) return url;
+    const next = new URL(url);
+    next.pathname = url.pathname.replace(/=.*$/, '=s1600');
+    next.search = '';
+    return next;
 }
 
 async function resolveNewsLink(value) {

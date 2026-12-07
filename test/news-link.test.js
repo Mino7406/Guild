@@ -45,6 +45,17 @@ test('유튜브 커뮤니티 게시물은 공유 파라미터(si)·주소 모양
     assert.notEqual(newsLinkKey('https://www.youtube.com/post/UgkxOtherPostId0000000000000000000'), post);
 });
 
+test('유튜브 게시물 이미지는 정사각형으로 잘린 미리보기 대신 원본 비율 이미지를 쓴다', () => {
+    const post = 'https://www.youtube.com/post/UgkxDO9a34lAzG5qLNPFvlPhLn_70U1MVuNG';
+    const tag = src => `<meta property="og:title" content="굿즈"><meta property="og:image" content="${src}">`;
+    const cropped = 'https://yt3.ggpht.com/hQqG41qVeNF981rijQ8WXov=s1380-c-fcrop64=1,26ca0000d935ffff-nd-v1?days_since_epoch=20794';
+    assert.equal(pageMetadata(tag(cropped), post).imageUrl, 'https://yt3.ggpht.com/hQqG41qVeNF981rijQ8WXov=s1600');
+    assert.equal(pageMetadata(tag('https://yt3.googleusercontent.com/abc=s900-c-k-nd'), post).imageUrl, 'https://yt3.googleusercontent.com/abc=s1600');
+    // 유튜브 게시물이 아닌 페이지, 유튜브 이미지 서버가 아닌 주소는 그대로
+    assert.equal(pageMetadata(tag(cropped), 'https://example.com/news').imageUrl, cropped);
+    assert.equal(pageMetadata(tag('https://example.com/a=b.png'), post).imageUrl, 'https://example.com/a=b.png');
+});
+
 // 유튜브 게시물 페이지는 1MB 가까이 되고 제목 태그가 900KB 넘어서, 그것도 첫 </head> 뒤에 나온다
 const feed = (collector, page, size) => {
     let read = 0;
