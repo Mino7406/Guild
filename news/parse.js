@@ -141,7 +141,8 @@ function dcNewsScore(title, evidence) {
 // 본문에 '근거'가 있는지: 외부 링크, 이미지·영상 첨부, 글자 수. 근거 없는 낚시·잡담 글을 거르는 데 쓴다.
 function dcEvidence(html) {
     const body = dcBodyHtml(html);
-    const links = [...body.matchAll(/https?:\/\/([^\/"'\s<>]+)/g)].map(m => m[1].toLowerCase()).filter(h => !/dcinside\.(com|co\.kr)$/.test(h));
+    // 본문 영역 안 <script>에 광고 스크립트 주소(googlesyndication·netinsight 등)가 들어 있어서, 링크는 스크립트·스타일을 뺀 본문에서만 센다
+    const links = [...body.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').matchAll(/https?:\/\/([^\/"'\s<>]+)/g)].map(m => m[1].toLowerCase()).filter(h => !/dcinside\.(com|co\.kr)$/.test(h));
     return { official: OFFICIAL_LINK_RE.test(body.replace(/&amp;/g, '&')), links: [...new Set(links)], media: /<img\b|<iframe\b|<video\b/i.test(body), video: /<iframe\b|<video\b/i.test(body), imageCount: (body.match(/<img\b/gi) || []).length, textLen: stripTags(body.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')).length };
 }
 

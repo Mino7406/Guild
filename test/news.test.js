@@ -297,6 +297,16 @@ test('디시 본문: 스크립트·스타일 블록은 글자로 읽지 않는�
     assert.equal(p.parseDcBody(withText), '와일즈 어센던스 일정 안내입니다 많이 시청해 주세요');
 });
 
+test('디시 근거: 본문 속 광고 스크립트 주소는 링크로 세지 않는다', () => {
+    const ads = `<script>loadScript('https://ad.xc.netinsight.co.kr/xc/j/x/fst', false); loadScript('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle_direct.js', true);</script>`;
+    const post = inner => `<div class="write_div"><p>${inner}</p>${ads}</div><div class="btn_recommend_box"></div>`;
+    assert.deepEqual(p.dcEvidence(post('')).links, []);
+    // 링크도 사진도 없으면 광고가 있어도 '근거 없음' 감점을 받는다(1548057 같은 글)
+    assert.match(p.dcNewsScore('내일 어센던스 방송', p.dcEvidence(post(''))).reasons.join(), /근거/);
+    // 본문의 진짜 링크는 그대로 센다
+    assert.deepEqual(p.dcEvidence(post('<a href="https://x.com/MH_Wilds/status/1">x</a>')).links, ['x.com']);
+});
+
 test('디시 원글에서 공식 업데이트 페이지 링크와 버전을 찾는다', () => {
     const post = body => `<div class="write_div" style="x">${body}</div><div class="btn_recommend_box">추천</div><div id="comment_wrap">댓글 https://info.monsterhunter.com/wilds/update/ko-kr/Ver.9.9.9.9.html</div>`;
     const a = p.findOfficialUpdateLink(post('<p>패치노트 <a href="https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.042.00.04.html">링크</a></p>'));
